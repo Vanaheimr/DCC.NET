@@ -1,0 +1,74 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '33 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    name: Nightly (${{ matrix.leg }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            leg: windows-latest
+          - os: ubuntu-latest
+            container: mirror.gcr.io/library/debian:13
+            leg: debian-13-container
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Install prerequisites (Debian container)
+        if: runner.os == 'Linux'
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git libicu76 libssl3t64 libstdc++6 tzdata
+
+      - name: Checkout DCC.NET
+        uses: actions/checkout@v7
+        with:
+          path: DCC.NET
+
+      - name: Checkout latest sibling MetrologicalCBOR.NET
+        uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/MetrologicalCBOR.NET
+          ref: master
+          path: MetrologicalCBOR.NET
+
+      - name: Trust the workspace (Debian container)
+        if: runner.os == 'Linux'
+        run: git config --global --add safe.directory '*'
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Check outdated packages
+        continue-on-error: true
+        working-directory: DCC.NET
+        run: dotnet list DCC.slnx package --outdated
+
+      - name: Build and test (Debug)
+        working-directory: DCC.NET
+        run: dotnet test DCCTests/DCCTests.csproj --configuration Debug --logger "console;verbosity=minimal"
+
+      - name: Build and test (Release)
+        working-directory: DCC.NET
+        run: dotnet test DCCTests/DCCTests.csproj --configuration Release --collect:"XPlat Code Coverage" --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.leg }}.trx" --results-directory artifacts
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-results-${{ matrix.leg }}
+          path: |
+            DCC.NET/artifacts/*.trx
+            DCC.NET/artifacts/**/coverage.cobertura.xml

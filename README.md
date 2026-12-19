@@ -1,5 +1,10 @@
 # Digital Calibration Certificate
 
+[![CI](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml)
+[![Nightly](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml)
+[![.NET](https://img.shields.io/badge/.NET-11.0-512BD4.svg)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Modern **.NET 11** (`runtime-async=on`) library (**`Vanaheimr DCC.NET`**, `org.GraphDefined.Vanaheimr.DCC`) for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** — tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`) and **Post-Quantum / Hybrid XML Digital Signatures**.
 
 ---

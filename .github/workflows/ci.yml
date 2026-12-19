@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [master]
   pull_request:
-    branches: [master, main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -13,10 +13,6 @@ permissions:
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  DOTNET_NOLOGO: '1'
 
 jobs:
   build-and-test:
@@ -32,7 +28,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
-      - name: Install .NET prerequisites (Debian 13 container with OpenSSL 3.5+ PQC)
+      - name: Install prerequisites (Debian container)
         if: runner.os == 'Linux'
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git libicu76 libssl3t64 libstdc++6 tzdata
 
@@ -46,6 +42,10 @@ jobs:
         with:
           repository: Vanaheimr/MetrologicalCBOR.NET
           path: MetrologicalCBOR.NET
+
+      - name: Trust the workspace (Debian container)
+        if: runner.os == 'Linux'
+        run: git config --global --add safe.directory '*'
 
       - uses: actions/setup-dotnet@v6
         with:
