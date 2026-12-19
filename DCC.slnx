@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/libs/">
+    <Project Path="../MetrologicalCBOR.NET/MetrologicalCBOR/MetrologicalCBOR.csproj" />
+  </Folder>
+  <Project Path="DCC/DCC.csproj" />
+  <Project Path="DCCTests/DCCTests.csproj" />
+</Solution>

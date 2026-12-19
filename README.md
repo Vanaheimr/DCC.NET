@@ -1,12 +1,12 @@
 # Digital Calibration Certificate
 
-Modern **.NET 11** (`runtime-async=on`) library for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** within the **World Wide Charging Protocol (WWCP)** / **OpenChargingCloud** ecosystem — tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`) and **Post-Quantum / Hybrid XML Digital Signatures**.
+Modern **.NET 11** (`runtime-async=on`) library (**`Vanaheimr DCC.NET`**, `org.GraphDefined.Vanaheimr.DCC`) for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** — tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`) and **Post-Quantum / Hybrid XML Digital Signatures**.
 
 ---
 
 ## Key Features
 
-- **Complete PTB DCC v3.4.0 Four-Ring Domain Model (`WWCP_DCC/Model/`):**
+- **Complete PTB DCC v3.4.0 Four-Ring Domain Model (`DCC/Model/`):**
   - **Root (`DigitalCalibrationCertificate`):** ISO/IEC 17025 `<dcc:reportTitle>`, all four DCC rings, synchronous & asynchronous (`runtime-async=on`) XML serialization/parsing, and SHA-256 certificate hash-chaining (`CreateSha256Reference` / `DCCHash`).
   - **Ring 1 (`DCCAdministrativeData`):** `DCCCoreData`, `DCCItemList` & `DCCItem` (with recursive `SubItems` and `DCCInstrumentQuantity`), `DCCCalibrationLaboratory`, `DCCResponsiblePerson`, `DCCContact`, `DCCLocation` (including `DCCPositionCoordinates`), `DCCRefTypeDefinition`, and `DCCStatementMetaData`.
   - **Ring 2 (`DCCMeasurementResultList`):** `DCCMeasurementResult`, `DCCResult`, `DCCDataBlock`, `DCCQuantity`, recursive multi-dimensional `DCCResultDataList` (`listDimension`), `DCCUncertaintyList` (`DCCRelativeUncertainty` & `DCCFormulaUncertainty`), `DCCFormula` (LaTeX/MathML + parameters/variables/codomain), `DCCMeasurand`, `DCCUsedMethod`, `DCCMeasuringEquipmentList`, and `DCCInfluenceCondition`.
@@ -14,9 +14,9 @@ Modern **.NET 11** (`runtime-async=on`) library for creating, parsing, offline-v
 - **Classical, Post-Quantum (PQC), and Hybrid XMLDSig (`DCCXmlSignature`):**
   - **Classical:** RSA (`rsa-sha256/384/512`) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
   - **Post-Quantum (PQC):** Native `.NET 11` NIST FIPS 204 **`ML-DSA`** (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 **`SLH-DSA`** (`SlhDsa`).
-  - **Atomic Composite Hybrid:** Native `.NET 11` IETF LAMPS **`CompositeMLDsa`** (e.g. `MLDsa65WithECDsaP256`, `MLDsa65WithRSA3072Pss`, `MLDsa87WithECDsaP384`).
+  - **Atomic Composite Hybrid:** Native `.NET 11` IETF LAMPS **`CompositeMLDsa`** (e.g. `MLDsa65WithECDsaP256`, `MLDsa65WithECDsaP384`, `MLDsa87WithECDsaP384`).
   - **Dual Parallel Hybrid & Multi-Signature Co-Signing:** Attaches independent Classical + Post-Quantum `<ds:Signature>` blocks via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`), verified under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
-- **Complete D-SI v2.3.0 Domain Model (`WWCP_DCC/DSI/`):**
+- **Complete D-SI v2.3.0 Domain Model (`DCC/DSI/`):**
   - `DSIUnit` (verbatim XML preservation + multi-prefix compound unit normalization), `DSIUnitPid` & `DSIQuantityKindPid` (BIPM SIDF & QUDT v3, including `W` / `VA` / `var` disambiguation).
   - Univariate & multivariate GUM uncertainties (`DSIStandardMU`, `DSIExpandedMU`, `DSICoverageIntervalMU`, `DSIDependenciesMU`, `DSICorrelations`, `DSICovarianceMatrix`, `DSIRegionMU`).
   - `DSIReal`, `DSIRealInterval`, `DSIConstant`, `DSIComplex` (Cartesian & Polar), `DSIHybrid` (`MJ ⇄ kWh` consistency checks), `DSIRealList`, `DSIRealListXmlList`, `DSIRealIntervalXmlList`, `DSIComplexList`, `DSIComplexListXmlList`, and recursive `DSIList`.
@@ -33,7 +33,7 @@ Modern **.NET 11** (`runtime-async=on`) library for creating, parsing, offline-v
 ### 1. Creating & Validating a PTB DCC v3.4.0 Certificate with `MetrologicalCBOR.NET`
 
 ```csharp
-using cloud.charging.open.protocols.DCC;
+using org.GraphDefined.Vanaheimr.DCC;
 using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 var labLocation = new DCCLocation(city: "Braunschweig", postCode: "38116", countryCode: ISO3166CountryCode.DE);
@@ -42,7 +42,7 @@ var customer    = new DCCContact("OpenChargingCloud Grid Operator GmbH",
                                  new DCCLocation(city: "Jena", countryCode: ISO3166CountryCode.DE));
 
 var adminData = new DCCAdministrativeData(
-    dccSoftware: [new DCCSoftware("WWCP_DCC", "1.0.0", DCCSoftwareKind.Library)],
+    dccSoftware: [new DCCSoftware("DCC.NET", "1.0.0", DCCSoftwareKind.Library)],
     coreData: new DCCCoreData(
         countryCode:          ISO3166CountryCode.DE,
         usedLanguages:        [ISO639LanguageCode.German, ISO639LanguageCode.English],
@@ -85,7 +85,7 @@ Console.WriteLine($"XSD Valid: {validation.IsValid}");
 ### 2. Multi-Point Calibration Curve Evaluation (`DCCCalibrationCurve`) on Live CBOR Tag `44252` Telemetry
 
 ```csharp
-using cloud.charging.open.protocols.DCC;
+using org.GraphDefined.Vanaheimr.DCC;
 using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 // Certified reference vector vs. DUT indicated vector (can also be loaded directly via FromDSIRealLists)
@@ -123,7 +123,7 @@ Console.WriteLine($"Eichrecht/MPE Compliant: {mpe.IsCompliant}");
 
 ```csharp
 using System.Security.Cryptography;
-using cloud.charging.open.protocols.DCC;
+using org.GraphDefined.Vanaheimr.DCC;
 
 // A) Pure Post-Quantum signature (NIST FIPS 204 ML-DSA-65)
 using var mldsaKey = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
@@ -162,9 +162,9 @@ var dualCheck = DCCXmlSignature.Verify(
 - **Sibling Dependency:** Expects `MetrologicalCBOR.NET` checked out next to this repository (`../MetrologicalCBOR.NET`).
 
 ```bash
-dotnet restore WWCP_DCC.slnx
-dotnet build WWCP_DCC.slnx --configuration Release
-dotnet test WWCP_DCC_Tests/WWCP_DCC_Tests.csproj --configuration Release
+dotnet restore DCC.slnx
+dotnet build DCC.slnx --configuration Release
+dotnet test DCCTests/DCCTests.csproj --configuration Release
 ```
 
 ---
@@ -172,7 +172,7 @@ dotnet test WWCP_DCC_Tests/WWCP_DCC_Tests.csproj --configuration Release
 ## License & Third-Party Schema Notice
 
 - **Library Source Code:** Licensed under the **[Apache License, Version 2.0](LICENSE)** (`Copyright (c) 2023-2026 GraphDefined GmbH`).
-- **Bundled PTB XSD Schemas:** The unmodified XML Schema files (`dcc.xsd`, `SI_Format.xsd`, `xmldsig-core-schema.xsd`) in [`WWCP_DCC/Schemas/v3.4.0/`](WWCP_DCC/Schemas/v3.4.0/) are copyright Physikalisch-Technische Bundesanstalt (PTB) and distributed under the **[GNU Lesser General Public License v3.0](WWCP_DCC/Schemas/v3.4.0/COPYING.LESSER)**; see [`NOTICE`](NOTICE) for full details.
+- **Bundled PTB XSD Schemas:** The unmodified XML Schema files (`dcc.xsd`, `SI_Format.xsd`, `xmldsig-core-schema.xsd`) in [`DCC/Schemas/v3.4.0/`](DCC/Schemas/v3.4.0/) are copyright Physikalisch-Technische Bundesanstalt (PTB) and distributed under the **[GNU Lesser General Public License v3.0](DCC/Schemas/v3.4.0/COPYING.LESSER)**; see [`NOTICE`](NOTICE) for full details.
 - **References:**
   - Official PTB DCC Portal: https://ptb.de/dcc/
   - Official PTB XSD Repository: https://gitlab1.ptb.de/d-ptb/dcc/xsd-dcc

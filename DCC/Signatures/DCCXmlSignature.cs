@@ -1,0 +1,1417 @@
+#pragma warning disable SYSLIB5006 // SlhDsa and CompositeMLDsa are marked Experimental(SYSLIB5006) in .NET 11
+
+using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.Xml;
+using System.Text;
+using System.Xml;
+
+namespace org.GraphDefined.Vanaheimr.DCC;
+
+/// <summary>
+/// Cryptographic family of a DCC XML Digital Signature.
+/// </summary>
+public enum DCCSignatureFamily : Byte
+{
+    /// <summary>Classical public-key cryptography (RSA or ECDSA).</summary>
+    Classical = 0,
+
+    /// <summary>Pure Post-Quantum Cryptography (NIST FIPS 204 ML-DSA or NIST FIPS 205 SLH-DSA).</summary>
+    PostQuantum = 1,
+
+    /// <summary>Atomic IETF LAMPS Composite Hybrid signature combining ML-DSA with RSA or ECDSA in a single cryptographic binding.</summary>
+    HybridComposite = 2
+}
+
+/// <summary>
+/// Verification policy controlling quantum-readiness requirements when verifying a signed DCC.
+/// </summary>
+public enum DCCSignaturePolicy : Byte
+{
+    /// <summary>Requires at least one signature, and every signature present on the document must be cryptographically valid.</summary>
+    RequireAllPresentValid = 0,
+
+    /// <summary>
+    /// Requires every present signature to be valid AND at least one post-quantum or composite-hybrid signature
+    /// (<see cref="DCCSignatureFamily.PostQuantum"/> or <see cref="DCCSignatureFamily.HybridComposite"/>).
+    /// </summary>
+    RequirePostQuantum = 1,
+
+    /// <summary>
+    /// Requires every present signature to be valid AND hybrid cryptographic protection:
+    /// either an atomic <see cref="DCCSignatureFamily.HybridComposite"/> signature (e.g. <c>ML-DSA-65 + ECDSA-P256</c>)
+    /// OR a dual co-signature pair combining at least one <see cref="DCCSignatureFamily.Classical"/> signature
+    /// and at least one <see cref="DCCSignatureFamily.PostQuantum"/> signature.
+    /// </summary>
+    RequireHybrid = 2
+}
+
+/// <summary>
+/// Detailed verification metadata for a single <c>&lt;ds:Signature&gt;</c> element on a DCC.
+/// </summary>
+public sealed record DCCSingleSignatureInfo(
+    Int32              Index,
+    String?            SignatureId,
+    String             AlgorithmUri,
+    DCCSignatureFamily Family,
+    Boolean            IsValid,
+    String?            SignerSubject,
+    String?            Error);
+
+/// <summary>
+/// Represents the outcome of verifying one or more W3C XML Digital Signatures (<c>&lt;ds:Signature&gt;</c>)
+/// on a PTB Digital Calibration Certificate across Classical (RSA/ECDSA), PQC (ML-DSA/SLH-DSA), and Hybrid algorithms.
+/// </summary>
+public sealed record DCCSignatureVerificationResult
+{
+    /// <summary>Gets a value indicating whether at least one <c>&lt;ds:Signature&gt;</c> element was present.</summary>
+    public Boolean IsSigned
+        => SignatureCount > 0;
+
+    /// <summary>
+    /// Gets a value indicating whether at least one signature was present, every signature verified cleanly,
+    /// and the requested <see cref="DCCSignaturePolicy"/> (plus optional XSD schema check) succeeded.
+    /// </summary>
+    public Boolean AllValid
+        => SignatureCount > 0 && Errors.Count == 0;
+
+    /// <summary>Gets a value indicating whether at least one valid pure PQC or Composite-Hybrid signature was verified.</summary>
+    public Boolean IsQuantumResistant
+        => Signatures.Any(s => s.IsValid && s.Family is DCCSignatureFamily.PostQuantum or DCCSignatureFamily.HybridComposite);
+
+    /// <summary>
+    /// Gets a value indicating whether hybrid protection is active and valid (either an atomic <see cref="DCCSignatureFamily.HybridComposite"/>
+    /// signature, or both a valid <see cref="DCCSignatureFamily.Classical"/> and a valid <see cref="DCCSignatureFamily.PostQuantum"/> signature).
+    /// </summary>
+    public Boolean IsHybridProtected
+        => Signatures.Any(s => s.IsValid && s.Family == DCCSignatureFamily.HybridComposite) ||
+           (Signatures.Any(s => s.IsValid && s.Family == DCCSignatureFamily.Classical) &&
+            Signatures.Any(s => s.IsValid && s.Family == DCCSignatureFamily.PostQuantum));
+
+    /// <summary>Gets the number of <c>&lt;ds:Signature&gt;</c> elements inspected.</summary>
+    public Int32 SignatureCount
+        => Signatures.Count;
+
+    /// <summary>Gets per-signature verification details (algorithm URI, cryptographic family, signer subject, validity).</summary>
+    public IReadOnlyList<DCCSingleSignatureInfo> Signatures { get; }
+
+    /// <summary>Gets the X.509 certificate subjects extracted from embedded <c>&lt;ds:KeyInfo&gt;</c> blocks, if any.</summary>
+    public IReadOnlyList<String> SignerSubjects { get; }
+
+    /// <summary>Gets any signature, policy, or schema verification error messages.</summary>
+    public IReadOnlyList<String> Errors { get; }
+
+    /// <summary>Creates a <see cref="DCCSignatureVerificationResult"/>.</summary>
+    public DCCSignatureVerificationResult(IEnumerable<DCCSingleSignatureInfo> signatures,
+                                          IEnumerable<String>                 signerSubjects,
+                                          IEnumerable<String>                 errors)
+    {
+        Signatures     = [.. signatures];
+        SignerSubjects = [.. signerSubjects];
+        Errors         = [.. errors];
+    }
+}
+
+/// <summary>
+/// Wraps any asymmetric signing or verification key supported by <see cref="DCCXmlSignature"/>:
+/// Classical (<see cref="RSA"/>, <see cref="ECDsa"/>), Post-Quantum (<see cref="MLDsa"/>, <see cref="SlhDsa"/>),
+/// Atomic Hybrid (<see cref="CompositeMLDsa"/>), or an <see cref="X509Certificate2"/> carrying any of those keys.
+/// </summary>
+public sealed class DCCSigningCredential : IDisposable
+{
+    private readonly Boolean ownsKey;
+
+    internal RSA?              RsaKey       { get; }
+    internal ECDsa?            EcdsaKey     { get; }
+    internal MLDsa?            MLDsaKey     { get; }
+    internal SlhDsa?           SlhDsaKey    { get; }
+    internal CompositeMLDsa?   CompositeKey { get; }
+
+    /// <summary>Gets the optional X.509 certificate associated with this credential.</summary>
+    public X509Certificate2? Certificate { get; }
+
+    /// <summary>Gets the optional XML <c>Id</c> attribute to assign to <c>&lt;ds:Signature&gt;</c>.</summary>
+    public String? SignatureId { get; }
+
+    private DCCSigningCredential(RSA?              rsa,
+                                 ECDsa?            ecdsa,
+                                 MLDsa?            mldsa,
+                                 SlhDsa?           slhdsa,
+                                 CompositeMLDsa?   composite,
+                                 X509Certificate2? cert,
+                                 String?           signatureId,
+                                 Boolean           ownsKey)
+    {
+        RsaKey       = rsa;
+        EcdsaKey     = ecdsa;
+        MLDsaKey     = mldsa;
+        SlhDsaKey    = slhdsa;
+        CompositeKey = composite;
+        Certificate  = cert;
+        SignatureId  = signatureId;
+        this.ownsKey = ownsKey;
+    }
+
+    /// <summary>Creates a signing credential from an <see cref="RSA"/> private key.</summary>
+    public static DCCSigningCredential FromRSA(RSA key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(key, null, null, null, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>Creates a signing credential from an <see cref="ECDsa"/> private key (NIST or BSI Brainpool curves).</summary>
+    public static DCCSigningCredential FromECDsa(ECDsa key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(null, key, null, null, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>Creates a Post-Quantum signing credential from a NIST FIPS 204 <see cref="MLDsa"/> private key (<c>ML-DSA-44/65/87</c>).</summary>
+    public static DCCSigningCredential FromMLDsa(MLDsa key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(null, null, key, null, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>Creates a Post-Quantum signing credential from a NIST FIPS 205 <see cref="SlhDsa"/> private key.</summary>
+    public static DCCSigningCredential FromSlhDsa(SlhDsa key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(null, null, null, key, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>Creates an Atomic Hybrid signing credential from an IETF <see cref="CompositeMLDsa"/> private key (e.g. <c>MLDsa65WithECDsaP256</c>).</summary>
+    public static DCCSigningCredential FromCompositeMLDsa(CompositeMLDsa key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(null, null, null, null, key, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>
+    /// Creates a signing credential by automatically extracting the private key (<see cref="RSA"/>, <see cref="ECDsa"/>,
+    /// <see cref="MLDsa"/>, <see cref="SlhDsa"/>, or <see cref="CompositeMLDsa"/>) from an <see cref="X509Certificate2"/>.
+    /// </summary>
+    public static DCCSigningCredential FromCertificate(X509Certificate2 certificateWithPrivateKey, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(certificateWithPrivateKey);
+
+        if (certificateWithPrivateKey.GetCompositeMLDsaPrivateKey() is { } comp)
+            return new(null, null, null, null, comp, certificateWithPrivateKey, signatureId, ownsKey: true);
+
+        if (certificateWithPrivateKey.GetMLDsaPrivateKey() is { } mldsa)
+            return new(null, null, mldsa, null, null, certificateWithPrivateKey, signatureId, ownsKey: true);
+
+        if (certificateWithPrivateKey.GetSlhDsaPrivateKey() is { } slhdsa)
+            return new(null, null, null, slhdsa, null, certificateWithPrivateKey, signatureId, ownsKey: true);
+
+        if (certificateWithPrivateKey.GetECDsaPrivateKey() is { } ecdsa)
+            return new(null, ecdsa, null, null, null, certificateWithPrivateKey, signatureId, ownsKey: true);
+
+        if (certificateWithPrivateKey.GetRSAPrivateKey() is { } rsa)
+            return new(rsa, null, null, null, null, certificateWithPrivateKey, signatureId, ownsKey: true);
+
+        throw new ArgumentException("The provided X509Certificate2 does not carry a supported RSA, ECDsa, MLDsa, SlhDsa, or CompositeMLDsa private key.", nameof(certificateWithPrivateKey));
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (!ownsKey)
+            return;
+
+        RsaKey?.Dispose();
+        EcdsaKey?.Dispose();
+        MLDsaKey?.Dispose();
+        SlhDsaKey?.Dispose();
+        CompositeKey?.Dispose();
+    }
+}
+
+/// <summary>
+/// Wraps a trusted verification public key (<see cref="RSA"/>, <see cref="ECDsa"/>, <see cref="MLDsa"/>,
+/// <see cref="SlhDsa"/>, <see cref="CompositeMLDsa"/>, or <see cref="X509Certificate2"/>).
+/// </summary>
+public sealed class DCCVerificationKey : IDisposable
+{
+    private readonly Boolean ownsKey;
+
+    internal RSA?            RsaKey       { get; }
+    internal ECDsa?          EcdsaKey     { get; }
+    internal MLDsa?          MLDsaKey     { get; }
+    internal SlhDsa?         SlhDsaKey    { get; }
+    internal CompositeMLDsa? CompositeKey { get; }
+
+    private DCCVerificationKey(RSA? rsa, ECDsa? ecdsa, MLDsa? mldsa, SlhDsa? slhdsa, CompositeMLDsa? composite, Boolean ownsKey)
+    {
+        RsaKey       = rsa;
+        EcdsaKey     = ecdsa;
+        MLDsaKey     = mldsa;
+        SlhDsaKey    = slhdsa;
+        CompositeKey = composite;
+        this.ownsKey = ownsKey;
+    }
+
+    internal static DCCVerificationKey CreateOwned(RSA? rsa = null, ECDsa? ecdsa = null, MLDsa? mldsa = null, SlhDsa? slhdsa = null, CompositeMLDsa? composite = null)
+        => new(rsa, ecdsa, mldsa, slhdsa, composite, ownsKey: true);
+
+    /// <summary>Wraps a trusted <see cref="RSA"/> public key.</summary>
+    public static DCCVerificationKey FromRSA(RSA key) => new(key ?? throw new ArgumentNullException(nameof(key)), null, null, null, null, false);
+
+    /// <summary>Wraps a trusted <see cref="ECDsa"/> public key.</summary>
+    public static DCCVerificationKey FromECDsa(ECDsa key) => new(null, key ?? throw new ArgumentNullException(nameof(key)), null, null, null, false);
+
+    /// <summary>Wraps a trusted <see cref="MLDsa"/> public key.</summary>
+    public static DCCVerificationKey FromMLDsa(MLDsa key) => new(null, null, key ?? throw new ArgumentNullException(nameof(key)), null, null, false);
+
+    /// <summary>Wraps a trusted <see cref="SlhDsa"/> public key.</summary>
+    public static DCCVerificationKey FromSlhDsa(SlhDsa key) => new(null, null, null, key ?? throw new ArgumentNullException(nameof(key)), null, false);
+
+    /// <summary>Wraps a trusted <see cref="CompositeMLDsa"/> public key.</summary>
+    public static DCCVerificationKey FromCompositeMLDsa(CompositeMLDsa key) => new(null, null, null, null, key ?? throw new ArgumentNullException(nameof(key)), false);
+
+    /// <summary>Extracts the verification public key from an <see cref="X509Certificate2"/>.</summary>
+    public static DCCVerificationKey FromCertificate(X509Certificate2 certificate)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+
+        if (certificate.GetCompositeMLDsaPublicKey() is { } comp)
+            return new(null, null, null, null, comp, ownsKey: true);
+
+        if (certificate.GetMLDsaPublicKey() is { } mldsa)
+            return new(null, null, mldsa, null, null, ownsKey: true);
+
+        if (certificate.GetSlhDsaPublicKey() is { } slhdsa)
+            return new(null, null, null, slhdsa, null, ownsKey: true);
+
+        if (certificate.GetECDsaPublicKey() is { } ecdsa)
+            return new(null, ecdsa, null, null, null, ownsKey: true);
+
+        if (certificate.GetRSAPublicKey() is { } rsa)
+            return new(rsa, null, null, null, null, ownsKey: true);
+
+        throw new ArgumentException("The provided X509Certificate2 does not carry a supported public key.", nameof(certificate));
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (!ownsKey)
+            return;
+
+        RsaKey?.Dispose();
+        EcdsaKey?.Dispose();
+        MLDsaKey?.Dispose();
+        SlhDsaKey?.Dispose();
+        CompositeKey?.Dispose();
+    }
+}
+
+/// <summary>
+/// Official W3C XMLDSig 1.1 and IETF <c>draft-eastlake-rfc9231bis-xmlsec-uris</c> / LAMPS Composite XML Signature URIs.
+/// </summary>
+public static class DCCSignatureAlgorithms
+{
+    private const String W3CMore2001 = "http://www.w3.org/2001/04/xmldsig-more#";
+    private const String W3CMore2026 = "http://www.w3.org/2026/08/xmldsig-more#";
+
+    // Classical RSA
+    /// <summary>RSA-SHA256 (<c>http://www.w3.org/2001/04/xmldsig-more#rsa-sha256</c>).</summary>
+    public const String RsaSha256 = W3CMore2001 + "rsa-sha256";
+    /// <summary>RSA-SHA384 (<c>http://www.w3.org/2001/04/xmldsig-more#rsa-sha384</c>).</summary>
+    public const String RsaSha384 = W3CMore2001 + "rsa-sha384";
+    /// <summary>RSA-SHA512 (<c>http://www.w3.org/2001/04/xmldsig-more#rsa-sha512</c>).</summary>
+    public const String RsaSha512 = W3CMore2001 + "rsa-sha512";
+
+    // Classical ECDSA (IEEE P1363 r||s per W3C XMLDSig 1.1)
+    /// <summary>ECDSA-SHA256 (<c>http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256</c>).</summary>
+    public const String EcdsaSha256 = W3CMore2001 + "ecdsa-sha256";
+    /// <summary>ECDSA-SHA384 (<c>http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384</c>).</summary>
+    public const String EcdsaSha384 = W3CMore2001 + "ecdsa-sha384";
+    /// <summary>ECDSA-SHA512 (<c>http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512</c>).</summary>
+    public const String EcdsaSha512 = W3CMore2001 + "ecdsa-sha512";
+
+    // Pure Post-Quantum ML-DSA (NIST FIPS 204 / draft-eastlake-rfc9231bis-xmlsec-uris)
+    /// <summary>ML-DSA-44 (<c>http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44</c>).</summary>
+    public const String MLDsa44 = W3CMore2026 + "ml-dsa-44";
+    /// <summary>ML-DSA-65 (<c>http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65</c>).</summary>
+    public const String MLDsa65 = W3CMore2026 + "ml-dsa-65";
+    /// <summary>ML-DSA-87 (<c>http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87</c>).</summary>
+    public const String MLDsa87 = W3CMore2026 + "ml-dsa-87";
+
+    internal static readonly (SlhDsaAlgorithm Alg, String Uri)[] SlhDsaMappings =
+    [
+        (SlhDsaAlgorithm.SlhDsaSha2_128s,  W3CMore2026 + "slh-dsa-sha2-128s"),
+        (SlhDsaAlgorithm.SlhDsaSha2_128f,  W3CMore2026 + "slh-dsa-sha2-128f"),
+        (SlhDsaAlgorithm.SlhDsaSha2_192s,  W3CMore2026 + "slh-dsa-sha2-192s"),
+        (SlhDsaAlgorithm.SlhDsaSha2_192f,  W3CMore2026 + "slh-dsa-sha2-192f"),
+        (SlhDsaAlgorithm.SlhDsaSha2_256s,  W3CMore2026 + "slh-dsa-sha2-256s"),
+        (SlhDsaAlgorithm.SlhDsaSha2_256f,  W3CMore2026 + "slh-dsa-sha2-256f"),
+        (SlhDsaAlgorithm.SlhDsaShake128s,  W3CMore2026 + "slh-dsa-shake-128s"),
+        (SlhDsaAlgorithm.SlhDsaShake128f,  W3CMore2026 + "slh-dsa-shake-128f"),
+        (SlhDsaAlgorithm.SlhDsaShake192s,  W3CMore2026 + "slh-dsa-shake-192s"),
+        (SlhDsaAlgorithm.SlhDsaShake192f,  W3CMore2026 + "slh-dsa-shake-192f"),
+        (SlhDsaAlgorithm.SlhDsaShake256s,  W3CMore2026 + "slh-dsa-shake-256s"),
+        (SlhDsaAlgorithm.SlhDsaShake256f,  W3CMore2026 + "slh-dsa-shake-256f")
+    ];
+
+    internal static readonly (CompositeMLDsaAlgorithm Alg, String Uri)[] CompositeMappings =
+    [
+        (CompositeMLDsaAlgorithm.MLDsa44WithRSA2048Pss,           W3CMore2026 + "mldsa44-rsa2048-pss-sha256"),
+        (CompositeMLDsaAlgorithm.MLDsa44WithRSA2048Pkcs15,        W3CMore2026 + "mldsa44-rsa2048-pkcs15-sha256"),
+        (CompositeMLDsaAlgorithm.MLDsa44WithEd25519,              W3CMore2026 + "mldsa44-ed25519-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa44WithECDsaP256,            W3CMore2026 + "mldsa44-ecdsa-p256-sha256"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithRSA3072Pss,           W3CMore2026 + "mldsa65-rsa3072-pss-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithRSA3072Pkcs15,        W3CMore2026 + "mldsa65-rsa3072-pkcs15-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithRSA4096Pss,           W3CMore2026 + "mldsa65-rsa4096-pss-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithRSA4096Pkcs15,        W3CMore2026 + "mldsa65-rsa4096-pkcs15-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithECDsaP256,            W3CMore2026 + "mldsa65-ecdsa-p256-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithECDsaP384,            W3CMore2026 + "mldsa65-ecdsa-p384-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithECDsaBrainpoolP256r1, W3CMore2026 + "mldsa65-ecdsa-brainpoolp256r1-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa65WithEd25519,              W3CMore2026 + "mldsa65-ed25519-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithECDsaP384,            W3CMore2026 + "mldsa87-ecdsa-p384-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithECDsaBrainpoolP384r1, W3CMore2026 + "mldsa87-ecdsa-brainpoolp384r1-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithEd448,                W3CMore2026 + "mldsa87-ed448-shake256"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithRSA3072Pss,           W3CMore2026 + "mldsa87-rsa3072-pss-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithRSA4096Pss,           W3CMore2026 + "mldsa87-rsa4096-pss-sha512"),
+        (CompositeMLDsaAlgorithm.MLDsa87WithECDsaP521,            W3CMore2026 + "mldsa87-ecdsa-p521-sha512")
+    ];
+
+    /// <summary>
+    /// Classifies an XMLDSig <c>SignatureMethod</c> URI into its <see cref="DCCSignatureFamily"/>.
+    /// </summary>
+    public static Boolean TryClassify(String algorithmUri, out DCCSignatureFamily family)
+    {
+        family = DCCSignatureFamily.Classical;
+        if (String.IsNullOrWhiteSpace(algorithmUri))
+            return false;
+
+        var u = algorithmUri.Trim();
+        if (u is RsaSha256 or RsaSha384 or RsaSha512 or EcdsaSha256 or EcdsaSha384 or EcdsaSha512)
+        {
+            family = DCCSignatureFamily.Classical;
+            return true;
+        }
+
+        if (u is MLDsa44 or MLDsa65 or MLDsa87 || SlhDsaMappings.Any(m => String.Equals(m.Uri, u, StringComparison.Ordinal)))
+        {
+            family = DCCSignatureFamily.PostQuantum;
+            return true;
+        }
+
+        if (CompositeMappings.Any(m => String.Equals(m.Uri, u, StringComparison.Ordinal)))
+        {
+            family = DCCSignatureFamily.HybridComposite;
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static String GetUri(MLDsaAlgorithm alg)
+    {
+        if (alg == MLDsaAlgorithm.MLDsa44) return MLDsa44;
+        if (alg == MLDsaAlgorithm.MLDsa65) return MLDsa65;
+        if (alg == MLDsaAlgorithm.MLDsa87) return MLDsa87;
+        throw new NotSupportedException($"Unsupported MLDsaAlgorithm '{alg.Name}'.");
+    }
+
+    internal static String GetUri(SlhDsaAlgorithm alg)
+    {
+        foreach (var (a, uri) in SlhDsaMappings)
+        {
+            if (a == alg) return uri;
+        }
+        throw new NotSupportedException($"Unsupported SlhDsaAlgorithm '{alg.Name}'.");
+    }
+
+    internal static String GetUri(CompositeMLDsaAlgorithm alg)
+    {
+        foreach (var (a, uri) in CompositeMappings)
+        {
+            if (a == alg) return uri;
+        }
+        throw new NotSupportedException($"Unsupported CompositeMLDsaAlgorithm '{alg.Name}'.");
+    }
+}
+
+/// <summary>
+/// Provides W3C Enveloped XML Digital Signature (<c>http://www.w3.org/2000/09/xmldsig#</c>, Exclusive C14N)
+/// creation, multi-signature co-signing, and verification for PTB Digital Calibration Certificates (DCC v3.4.0) across:
+/// <list type="bullet">
+///   <item><description><b>Classical:</b> RSA (<c>RSA-SHA256/384/512</c>) and ECDSA (<c>ECDSA-SHA256/384/512</c>, NIST &amp; BSI Brainpool curves)</description></item>
+///   <item><description><b>Post-Quantum (PQC):</b> NIST FIPS 204 <see cref="MLDsa"/> (<c>ML-DSA-44/65/87</c>) and NIST FIPS 205 <see cref="SlhDsa"/></description></item>
+///   <item><description><b>Atomic Hybrid:</b> IETF LAMPS <see cref="CompositeMLDsa"/> (e.g. <c>MLDsa65WithECDsaP256</c>, <c>MLDsa65WithRSA3072Pss</c>)</description></item>
+///   <item><description><b>Dual Parallel Hybrid / Co-Signing:</b> Combining independent Classical and PQC <c>&lt;ds:Signature&gt;</c> blocks via W3C XPath Filter 2.0</description></item>
+/// </list>
+/// </summary>
+public static class DCCXmlSignature
+{
+    private const String XmlDSigNs       = DCCSchema.XmlDSigNamespaceUri;
+    private const String XmlDSig11Ns     = "http://www.w3.org/2009/xmldsig11#";
+    private const String XPathFilter2Ns  = "http://www.w3.org/2002/06/xmldsig-filter2";
+    private const String EnvelopedUri    = SignedXml.XmlDsigEnvelopedSignatureTransformUrl;
+    private const String ExcC14NUri      = SignedXml.XmlDsigExcC14NTransformUrl;
+    private const String Sha256DigestUri = SignedXml.XmlDsigSHA256Url;
+    private const String Sha384DigestUri = SignedXml.XmlDsigSHA384Url;
+    private const String Sha512DigestUri = SignedXml.XmlDsigSHA512Url;
+
+    #region Signing Overloads (X509, RSA, ECDsa, MLDsa, SlhDsa, CompositeMLDsa, Hybrid Dual, Co-Signing)
+
+    /// <summary>
+    /// Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using any supported <see cref="X509Certificate2"/>
+    /// (RSA, ECDSA, ML-DSA, SLH-DSA, or CompositeMLDsa).
+    /// </summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         X509Certificate2          certificateWithPrivateKey,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromCertificate(certificateWithPrivateKey, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using an <see cref="RSA"/> private key.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         RSA                       signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromRSA(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using an <see cref="ECDsa"/> private key (IEEE P1363 format per W3C XMLDSig 1.1).</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         ECDsa                     signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromECDsa(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using a Post-Quantum NIST FIPS 204 <see cref="MLDsa"/> private key.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         MLDsa                     signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromMLDsa(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using a Post-Quantum NIST FIPS 205 <see cref="SlhDsa"/> private key.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         SlhDsa                    signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromSlhDsa(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using an Atomic Hybrid IETF <see cref="CompositeMLDsa"/> private key.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         CompositeMLDsa            signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromCompositeMLDsa(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>
+    /// Signs a DCC <see cref="System.Xml.Linq.XDocument"/> using the given <see cref="DCCSigningCredential"/>.
+    /// </summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         DCCSigningCredential      credential,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        ArgumentNullException.ThrowIfNull(dccDocument);
+        ArgumentNullException.ThrowIfNull(credential);
+
+        if (dccDocument.Root is null || dccDocument.Root.Name != DCCSchema.RootElementName)
+            throw new ArgumentException($"Expected root element '{DCCSchema.RootElementName}'.", nameof(dccDocument));
+
+        var rawXml = dccDocument.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+        return AppendSignatureInternal(rawXml, credential, useMultiSignatureFilter: allowCoSignatures);
+    }
+
+    /// <summary>
+    /// Appends an additional co-signature (<c>&lt;ds:Signature&gt;</c>) to an already-signed (or unsigned) DCC XML string
+    /// using W3C XPath Filter 2.0 (<c>subtract /*/ds:Signature</c>) so co-signatures do not invalidate one another.
+    /// </summary>
+    /// <remarks>
+    /// Any prior signatures on <paramref name="existingDccXml"/> must also have been created with <c>allowCoSignatures: true</c>
+    /// (or via <see cref="AppendSignatureToXmlString"/> / <see cref="SignHybridDualToXmlString"/>).
+    /// </remarks>
+    public static String AppendSignatureToXmlString(String               existingDccXml,
+                                                    DCCSigningCredential credential)
+    {
+        ArgumentNullException.ThrowIfNull(existingDccXml);
+        ArgumentNullException.ThrowIfNull(credential);
+
+        return AppendSignatureInternal(existingDccXml, credential, useMultiSignatureFilter: true);
+    }
+
+    /// <summary>
+    /// Dual-Hybrid signing: attaches both a <b>Classical</b> signature (e.g. ECDSA-P256 or RSA-SHA256) and a
+    /// <b>Post-Quantum</b> signature (e.g. ML-DSA-65) as parallel <c>&lt;ds:Signature&gt;</c> elements on the same DCC.
+    /// Legacy XMLDSig verifiers can inspect the classical signature while quantum-aware verifiers enforce both via
+    /// <see cref="DCCSignaturePolicy.RequireHybrid"/>.
+    /// </summary>
+    public static String SignHybridDualToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                                   DCCSigningCredential      classicalCredential,
+                                                   DCCSigningCredential      postQuantumCredential)
+    {
+        ArgumentNullException.ThrowIfNull(dccDocument);
+        ArgumentNullException.ThrowIfNull(classicalCredential);
+        ArgumentNullException.ThrowIfNull(postQuantumCredential);
+
+        var step1 = SignToXmlString(dccDocument, classicalCredential, allowCoSignatures: true);
+        return AppendSignatureToXmlString(step1, postQuantumCredential);
+    }
+
+    #endregion
+
+    #region Verification Overloads
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string against their embedded
+    /// <c>&lt;ds:KeyInfo&gt;</c> certificates or public keys, enforcing the given <paramref name="policy"/> and optional offline XSD validation.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequireAllPresentValid)
+        => Verify(signedXmlText, (IEnumerable<DCCVerificationKey>?) null, validateSchema, policy);
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string against an explicit
+    /// <paramref name="trustedKey"/> (or embedded keys when <c>null</c>), enforcing the given <paramref name="policy"/> and optional offline XSD validation.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String              signedXmlText,
+                                                        DCCVerificationKey? trustedKey,
+                                                        Boolean             validateSchema = true,
+                                                        DCCSignaturePolicy  policy         = DCCSignaturePolicy.RequireAllPresentValid)
+        => Verify(signedXmlText, trustedKey is not null ? [trustedKey] : null, validateSchema, policy);
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted classical <see cref="AsymmetricAlgorithm"/> (<see cref="RSA"/> or <see cref="ECDsa"/>).
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String               signedXmlText,
+                                                        AsymmetricAlgorithm? trustedAlgorithm,
+                                                        Boolean              validateSchema = true,
+                                                        DCCSignaturePolicy   policy         = DCCSignaturePolicy.RequireAllPresentValid)
+    {
+        using var vk = trustedAlgorithm switch
+        {
+            RSA rsa     => DCCVerificationKey.FromRSA(rsa),
+            ECDsa ecdsa => DCCVerificationKey.FromECDsa(ecdsa),
+            null        => null,
+            _           => throw new NotSupportedException($"Unsupported AsymmetricAlgorithm '{trustedAlgorithm.GetType().Name}'.")
+        };
+
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted Post-Quantum <see cref="MLDsa"/> public key.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        MLDsa              trustedMLDsaKey,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequirePostQuantum)
+    {
+        ArgumentNullException.ThrowIfNull(trustedMLDsaKey);
+        using var vk = DCCVerificationKey.FromMLDsa(trustedMLDsaKey);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted Post-Quantum <see cref="SlhDsa"/> public key.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        SlhDsa             trustedSlhDsaKey,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequirePostQuantum)
+    {
+        ArgumentNullException.ThrowIfNull(trustedSlhDsaKey);
+        using var vk = DCCVerificationKey.FromSlhDsa(trustedSlhDsaKey);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted Atomic Hybrid <see cref="CompositeMLDsa"/> public key.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        CompositeMLDsa     trustedCompositeKey,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequireHybrid)
+    {
+        ArgumentNullException.ThrowIfNull(trustedCompositeKey);
+        using var vk = DCCVerificationKey.FromCompositeMLDsa(trustedCompositeKey);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC using a trusted <see cref="X509Certificate2"/>
+    /// (supporting RSA, ECDSA, ML-DSA, SLH-DSA, and CompositeMLDsa certificates).
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        X509Certificate2   trustedCertificate,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequireAllPresentValid)
+    {
+        ArgumentNullException.ThrowIfNull(trustedCertificate);
+        using var vk = DCCVerificationKey.FromCertificate(trustedCertificate);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
+    /// <summary>
+    /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string against a set of trusted verification keys
+    /// (e.g. a Classical + PQC key pair for Dual-Hybrid verification), or against embedded <c>&lt;ds:KeyInfo&gt;</c> keys when <paramref name="trustedKeys"/> is <c>null</c>.
+    /// </summary>
+    public static DCCSignatureVerificationResult Verify(String                           signedXmlText,
+                                                        IEnumerable<DCCVerificationKey>? trustedKeys,
+                                                        Boolean                          validateSchema = true,
+                                                        DCCSignaturePolicy               policy         = DCCSignaturePolicy.RequireAllPresentValid)
+    {
+        ArgumentNullException.ThrowIfNull(signedXmlText);
+
+        var errors      = new List<String>();
+        var subjects    = new List<String>();
+        var sigInfos    = new List<DCCSingleSignatureInfo>();
+        var trustedList = trustedKeys?.ToArray();
+
+        XmlDocument xmlDoc;
+        try
+        {
+            xmlDoc = LoadSecureXmlDocument(signedXmlText);
+        }
+        catch (XmlException ex)
+        {
+            return new DCCSignatureVerificationResult([], [], [$"Invalid XML: {ex.Message}"]);
+        }
+
+        if (validateSchema)
+        {
+            using var ms    = new MemoryStream(Encoding.UTF8.GetBytes(signedXmlText));
+            var schemaCheck = DCCSchema.Validate(ms);
+            if (!schemaCheck.IsValid)
+                errors.AddRange(schemaCheck.Errors);
+        }
+
+        if (xmlDoc.DocumentElement is null)
+            return new DCCSignatureVerificationResult([], [], ["The XML document has no root element."]);
+
+        var nsMgr = CreateNamespaceManager(xmlDoc);
+        var sigNodes = xmlDoc.DocumentElement.SelectNodes("ds:Signature", nsMgr);
+        if (sigNodes is null || sigNodes.Count == 0)
+            return new DCCSignatureVerificationResult([], [], errors);
+
+        for (var i = 0; i < sigNodes.Count; i++)
+        {
+            if (sigNodes[i] is not XmlElement sigEl)
+                continue;
+
+            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr);
+            sigInfos.Add(info);
+
+            if (!String.IsNullOrWhiteSpace(info.SignerSubject))
+                subjects.Add(info.SignerSubject);
+
+            if (!info.IsValid && info.Error is not null)
+                errors.Add(info.Error);
+        }
+
+        // Enforce quantum/hybrid policy after individual signature verification
+        if (errors.Count == 0)
+        {
+            var hasValidClassical = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.Classical);
+            var hasValidPqc       = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.PostQuantum);
+            var hasValidComposite = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.HybridComposite);
+
+            if (policy == DCCSignaturePolicy.RequirePostQuantum && !hasValidPqc && !hasValidComposite)
+            {
+                errors.Add("Signature policy RequirePostQuantum failed: no valid Post-Quantum (ML-DSA/SLH-DSA) or Composite-Hybrid signature is present.");
+            }
+            else if (policy == DCCSignaturePolicy.RequireHybrid && !hasValidComposite && !(hasValidClassical && hasValidPqc))
+            {
+                errors.Add("Signature policy RequireHybrid failed: neither an atomic Composite-Hybrid signature nor a valid Classical + Post-Quantum dual signature pair is present.");
+            }
+        }
+
+        return new DCCSignatureVerificationResult(sigInfos, subjects, errors);
+    }
+
+    #endregion
+
+    #region Core W3C Exclusive-C14N XMLDSig Implementation
+
+    private static String AppendSignatureInternal(String               rawXmlText,
+                                                  DCCSigningCredential credential,
+                                                  Boolean              useMultiSignatureFilter)
+    {
+        var (sigAlgUri, digestAlgUri) = ResolveSigningAlgorithms(credential);
+
+        // 1. Compute canonical digest of the document with signature node(s) stripped
+        var docForDigest = LoadSecureXmlDocument(rawXmlText);
+        if (docForDigest.DocumentElement is null)
+            throw new ArgumentException("The XML document does not have a root element.", nameof(rawXmlText));
+
+        if (useMultiSignatureFilter)
+            RemoveAllRootSignatures(docForDigest);
+
+        var canonicalDocBytes = CanonicalizeDocumentExclusiveC14N(docForDigest);
+        var digestBytes       = ComputeHash(digestAlgUri, canonicalDocBytes);
+        var digestBase64      = Convert.ToBase64String(digestBytes);
+
+        // 2. Build <ds:Signature> with <ds:SignedInfo>, placeholder <ds:SignatureValue>, and <ds:KeyInfo>
+        var targetDoc = LoadSecureXmlDocument(rawXmlText);
+        var sigEl     = BuildSignatureElement(targetDoc, credential, sigAlgUri, digestAlgUri, digestBase64, useMultiSignatureFilter);
+        targetDoc.DocumentElement!.AppendChild(sigEl);
+
+        // 3. Canonicalize <ds:SignedInfo> in-place using Exclusive C14N and compute signature bytes
+        var nsMgr        = CreateNamespaceManager(targetDoc);
+        var signedInfoEl = (XmlElement) sigEl.SelectSingleNode("ds:SignedInfo", nsMgr)!;
+        var sigValueEl   = (XmlElement) sigEl.SelectSingleNode("ds:SignatureValue", nsMgr)!;
+
+        var canonicalSignedInfo = CanonicalizeElementExclusiveC14N(signedInfoEl);
+        var signatureBytes      = ComputeRawSignature(credential, sigAlgUri, canonicalSignedInfo);
+        sigValueEl.InnerText    = Convert.ToBase64String(signatureBytes);
+
+        return SerializeExactUtf8(targetDoc);
+    }
+
+    private static DCCSingleSignatureInfo VerifySingleSignature(String               fullSignedXmlText,
+                                                                XmlElement           sigEl,
+                                                                Int32                sigIndex,
+                                                                DCCVerificationKey[]? trustedKeys,
+                                                                XmlNamespaceManager  nsMgr)
+    {
+        var sigId     = sigEl.GetAttribute("Id");
+        if (String.IsNullOrWhiteSpace(sigId)) sigId = null;
+
+        var signedInfoEl = sigEl.SelectSingleNode("ds:SignedInfo", nsMgr) as XmlElement;
+        var sigMethodEl  = signedInfoEl?.SelectSingleNode("ds:SignatureMethod", nsMgr) as XmlElement;
+        var sigAlgUri    = sigMethodEl?.GetAttribute("Algorithm") ?? String.Empty;
+        var c14nMethod   = (signedInfoEl?.SelectSingleNode("ds:CanonicalizationMethod", nsMgr) as XmlElement)?.GetAttribute("Algorithm") ?? String.Empty;
+        var sigValText   = (sigEl.SelectSingleNode("ds:SignatureValue", nsMgr) as XmlElement)?.InnerText;
+
+        if (!DCCSignatureAlgorithms.TryClassify(sigAlgUri, out var family))
+        {
+            return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, DCCSignatureFamily.Classical, false, null,
+                $"Signature #{sigIndex + 1}: unsupported or unrecognized SignatureMethod '{sigAlgUri}'.");
+        }
+
+        if (signedInfoEl is null || String.IsNullOrWhiteSpace(sigValText))
+        {
+            return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, null,
+                $"Signature #{sigIndex + 1}: missing SignedInfo or SignatureValue.");
+        }
+
+        if (c14nMethod is not (SignedXml.XmlDsigExcC14NTransformUrl or SignedXml.XmlDsigExcC14NWithCommentsTransformUrl or SignedXml.XmlDsigC14NTransformUrl or SignedXml.XmlDsigC14NWithCommentsTransformUrl))
+        {
+            return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, null,
+                $"Signature #{sigIndex + 1}: unsupported CanonicalizationMethod '{c14nMethod}'.");
+        }
+
+        // Extract optional embedded X.509 certificate subject for reporting
+        var embeddedCert  = TryExtractEmbeddedCertificate(sigEl, nsMgr);
+        var signerSubject = embeddedCert?.Subject;
+
+        using (embeddedCert)
+        {
+            // 1. Verify <ds:Reference> digest over the document
+            var refNodes = signedInfoEl.SelectNodes("ds:Reference", nsMgr);
+            if (refNodes is null || refNodes.Count != 1 || refNodes[0] is not XmlElement refEl)
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: expected exactly one whole-document <ds:Reference URI=\"\">.");
+            }
+
+            var refUri = refEl.GetAttribute("URI");
+            if (!String.IsNullOrEmpty(refUri))
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: only whole-document enveloped references (URI=\"\") are allowed, found '{refUri}'.");
+            }
+
+            var digestAlgUri    = (refEl.SelectSingleNode("ds:DigestMethod", nsMgr) as XmlElement)?.GetAttribute("Algorithm") ?? String.Empty;
+            var expectedDigText = (refEl.SelectSingleNode("ds:DigestValue", nsMgr) as XmlElement)?.InnerText;
+            if (String.IsNullOrWhiteSpace(expectedDigText))
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: missing DigestValue.");
+            }
+
+            Byte[] expectedDigest;
+            Byte[] signatureBytes;
+            try
+            {
+                expectedDigest = Convert.FromBase64String(expectedDigText.Trim());
+                signatureBytes = Convert.FromBase64String(sigValText.Trim());
+            }
+            catch (FormatException)
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: invalid Base64 in DigestValue or SignatureValue.");
+            }
+
+            if (!TryComputeTransformedDocumentDigest(fullSignedXmlText, sigIndex, refEl, digestAlgUri, nsMgr, out var actualDigest, out var transformErr))
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: {transformErr}");
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(expectedDigest, actualDigest))
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: document digest mismatch (the signed DCC content was modified).");
+            }
+
+            // 2. Canonicalize <ds:SignedInfo> and verify cryptographic signature
+            var canonicalSignedInfo = CanonicalizeElement(signedInfoEl, c14nMethod);
+
+            Boolean sigOk;
+            try
+            {
+                if (trustedKeys is { Length: > 0 })
+                {
+                    sigOk = trustedKeys.Any(tk => VerifyRawSignatureWithKey(tk, sigAlgUri, canonicalSignedInfo, signatureBytes));
+                }
+                else if (embeddedCert is not null)
+                {
+                    using var certVk = DCCVerificationKey.FromCertificate(embeddedCert);
+                    sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
+                }
+                else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, out var embeddedVk))
+                {
+                    using (embeddedVk)
+                    {
+                        sigOk = VerifyRawSignatureWithKey(embeddedVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
+                    }
+                }
+                else
+                {
+                    return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                        $"Signature #{sigIndex + 1}: no trusted verification key was supplied and no usable public key was found in <ds:KeyInfo>.");
+                }
+            }
+            catch (CryptographicException ex)
+            {
+                return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: cryptographic error: {ex.Message}");
+            }
+
+            return sigOk
+                ? new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, true, signerSubject, null)
+                : new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                    $"Signature #{sigIndex + 1}: cryptographic signature verification failed.");
+        }
+    }
+
+    private static Boolean TryComputeTransformedDocumentDigest(String                      fullSignedXmlText,
+                                                               Int32                       currentSigIndex,
+                                                               XmlElement                  refEl,
+                                                               String                      digestAlgUri,
+                                                               XmlNamespaceManager         nsMgr,
+                                                               out Byte[]                  digest,
+                                                               out String?                 error)
+    {
+        digest = [];
+        error  = null;
+
+        var copyDoc   = LoadSecureXmlDocument(fullSignedXmlText);
+        var copyNsMgr = CreateNamespaceManager(copyDoc);
+        var rootSigs  = copyDoc.DocumentElement?.SelectNodes("ds:Signature", copyNsMgr);
+
+        var transformsEl = refEl.SelectSingleNode("ds:Transforms", nsMgr) as XmlElement;
+        var transformEls = transformsEl?.SelectNodes("ds:Transform", nsMgr);
+        if (transformEls is null || transformEls.Count == 0)
+        {
+            error = "Missing <ds:Transforms> on enveloped signature reference.";
+            return false;
+        }
+
+        var c14nUri          = ExcC14NUri;
+        var strippedTarget   = false;
+
+        foreach (XmlNode tNode in transformEls)
+        {
+            if (tNode is not XmlElement tEl)
+                continue;
+
+            var alg = tEl.GetAttribute("Algorithm");
+            if (alg == EnvelopedUri)
+            {
+                if (!strippedTarget && rootSigs is not null && currentSigIndex < rootSigs.Count && rootSigs[currentSigIndex] is { } thisSig)
+                {
+                    thisSig.ParentNode?.RemoveChild(thisSig);
+                    strippedTarget = true;
+                }
+            }
+            else if (alg == XPathFilter2Ns)
+            {
+                // Standard W3C XPath Filter 2.0 subtract /*/ds:Signature for multi-signature / dual-hybrid exclusion
+                var xpathEl = tEl.SelectSingleNode("xf2:XPath", nsMgr) as XmlElement;
+                var filter  = xpathEl?.GetAttribute("Filter");
+                var expr    = xpathEl?.InnerText.Trim();
+                if (filter == "subtract" && expr is "/*/ds:Signature" or "/dcc:digitalCalibrationCertificate/ds:Signature")
+                {
+                    RemoveAllRootSignatures(copyDoc);
+                    strippedTarget = true;
+                }
+                else
+                {
+                    error = $"Unsupported XPath Filter 2.0 expression '{filter}: {expr}'.";
+                    return false;
+                }
+            }
+            else if (alg is SignedXml.XmlDsigExcC14NTransformUrl or SignedXml.XmlDsigExcC14NWithCommentsTransformUrl or SignedXml.XmlDsigC14NTransformUrl or SignedXml.XmlDsigC14NWithCommentsTransformUrl)
+            {
+                c14nUri = alg;
+            }
+            else
+            {
+                error = $"Unsupported Reference Transform '{alg}'.";
+                return false;
+            }
+        }
+
+        if (!strippedTarget)
+        {
+            error = "Enveloped signature reference did not exclude the signature element.";
+            return false;
+        }
+
+        var canonicalBytes = CanonicalizeDocument(copyDoc, c14nUri);
+        try
+        {
+            digest = ComputeHash(digestAlgUri, canonicalBytes);
+            return true;
+        }
+        catch (NotSupportedException ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static XmlElement BuildSignatureElement(XmlDocument          doc,
+                                                    DCCSigningCredential credential,
+                                                    String               sigAlgUri,
+                                                    String               digestAlgUri,
+                                                    String               digestBase64,
+                                                    Boolean              useMultiSignatureFilter)
+    {
+        var sigEl = doc.CreateElement("Signature", XmlDSigNs);
+        if (!String.IsNullOrWhiteSpace(credential.SignatureId))
+            sigEl.SetAttribute("Id", credential.SignatureId.Trim());
+
+        var signedInfoEl = doc.CreateElement("SignedInfo", XmlDSigNs);
+
+        var c14nEl = doc.CreateElement("CanonicalizationMethod", XmlDSigNs);
+        c14nEl.SetAttribute("Algorithm", ExcC14NUri);
+        signedInfoEl.AppendChild(c14nEl);
+
+        var sigMethodEl = doc.CreateElement("SignatureMethod", XmlDSigNs);
+        sigMethodEl.SetAttribute("Algorithm", sigAlgUri);
+        signedInfoEl.AppendChild(sigMethodEl);
+
+        var refEl = doc.CreateElement("Reference", XmlDSigNs);
+        refEl.SetAttribute("URI", "");
+
+        var transformsEl = doc.CreateElement("Transforms", XmlDSigNs);
+
+        if (useMultiSignatureFilter)
+        {
+            var xfEl = doc.CreateElement("Transform", XmlDSigNs);
+            xfEl.SetAttribute("Algorithm", XPathFilter2Ns);
+            var xpEl      = doc.CreateElement("dsig-xpath", "XPath", XPathFilter2Ns);
+            var xmlnsAttr = doc.CreateAttribute("xmlns", "ds", "http://www.w3.org/2000/xmlns/");
+            xmlnsAttr.Value = XmlDSigNs;
+            xpEl.SetAttributeNode(xmlnsAttr);
+            xpEl.SetAttribute("Filter", "subtract");
+            xpEl.InnerText = "/*/ds:Signature";
+            xfEl.AppendChild(xpEl);
+            transformsEl.AppendChild(xfEl);
+        }
+        else
+        {
+            var envEl = doc.CreateElement("Transform", XmlDSigNs);
+            envEl.SetAttribute("Algorithm", EnvelopedUri);
+            transformsEl.AppendChild(envEl);
+        }
+
+        var excEl = doc.CreateElement("Transform", XmlDSigNs);
+        excEl.SetAttribute("Algorithm", ExcC14NUri);
+        transformsEl.AppendChild(excEl);
+
+        refEl.AppendChild(transformsEl);
+
+        var digestMethodEl = doc.CreateElement("DigestMethod", XmlDSigNs);
+        digestMethodEl.SetAttribute("Algorithm", digestAlgUri);
+        refEl.AppendChild(digestMethodEl);
+
+        var digestValEl = doc.CreateElement("DigestValue", XmlDSigNs);
+        digestValEl.InnerText = digestBase64;
+        refEl.AppendChild(digestValEl);
+
+        signedInfoEl.AppendChild(refEl);
+        sigEl.AppendChild(signedInfoEl);
+
+        var sigValEl = doc.CreateElement("SignatureValue", XmlDSigNs);
+        sigEl.AppendChild(sigValEl);
+
+        var keyInfoEl = BuildKeyInfoElement(doc, credential);
+        sigEl.AppendChild(keyInfoEl);
+
+        return sigEl;
+    }
+
+    private static XmlElement BuildKeyInfoElement(XmlDocument doc, DCCSigningCredential credential)
+    {
+        var keyInfoEl = doc.CreateElement("KeyInfo", XmlDSigNs);
+
+        if (credential.Certificate is not null)
+        {
+            var x509DataEl = doc.CreateElement("X509Data", XmlDSigNs);
+            var x509CertEl = doc.CreateElement("X509Certificate", XmlDSigNs);
+            x509CertEl.InnerText = Convert.ToBase64String(credential.Certificate.RawData);
+            x509DataEl.AppendChild(x509CertEl);
+            keyInfoEl.AppendChild(x509DataEl);
+            return keyInfoEl;
+        }
+
+        if (credential.RsaKey is not null)
+        {
+            // RSAKeyValue.GetXml() already returns <KeyValue xmlns="http://www.w3.org/2000/09/xmldsig#"><RSAKeyValue>...</RSAKeyValue></KeyValue>
+            var rsaKeyVal = new RSAKeyValue(credential.RsaKey);
+            var imported  = doc.ImportNode(rsaKeyVal.GetXml(), deep: true);
+            keyInfoEl.AppendChild(imported);
+            return keyInfoEl;
+        }
+
+        // W3C XMLDSig 1.1 <dsig11:DEREncodedKeyValue> carrying RFC 5280 / RFC 9881 SubjectPublicKeyInfo (SPKI) DER
+        Byte[] spkiBytes = credential switch
+        {
+            { EcdsaKey:     not null } => credential.EcdsaKey.ExportSubjectPublicKeyInfo(),
+            { MLDsaKey:     not null } => credential.MLDsaKey.ExportSubjectPublicKeyInfo(),
+            { SlhDsaKey:    not null } => credential.SlhDsaKey.ExportSubjectPublicKeyInfo(),
+            { CompositeKey: not null } => credential.CompositeKey.ExportSubjectPublicKeyInfo(),
+            _                          => throw new InvalidOperationException("Unsupported signing credential.")
+        };
+
+        var derKeyEl = doc.CreateElement("dsig11", "DEREncodedKeyValue", XmlDSig11Ns);
+        derKeyEl.InnerText = Convert.ToBase64String(spkiBytes);
+        keyInfoEl.AppendChild(derKeyEl);
+        return keyInfoEl;
+    }
+
+    private static (String SigAlgUri, String DigestAlgUri) ResolveSigningAlgorithms(DCCSigningCredential credential)
+    {
+        if (credential.RsaKey is not null)
+            return (DCCSignatureAlgorithms.RsaSha256, Sha256DigestUri);
+
+        if (credential.EcdsaKey is { } ec)
+        {
+            return ec.KeySize switch
+            {
+                <= 256 => (DCCSignatureAlgorithms.EcdsaSha256, Sha256DigestUri),
+                <= 384 => (DCCSignatureAlgorithms.EcdsaSha384, Sha384DigestUri),
+                _      => (DCCSignatureAlgorithms.EcdsaSha512, Sha512DigestUri)
+            };
+        }
+
+        if (credential.MLDsaKey is { } mldsa)
+        {
+            var digest = mldsa.Algorithm == MLDsaAlgorithm.MLDsa44 ? Sha256DigestUri : Sha512DigestUri;
+            return (DCCSignatureAlgorithms.GetUri(mldsa.Algorithm), digest);
+        }
+
+        if (credential.SlhDsaKey is { } slh)
+            return (DCCSignatureAlgorithms.GetUri(slh.Algorithm), Sha512DigestUri);
+
+        if (credential.CompositeKey is { } comp)
+            return (DCCSignatureAlgorithms.GetUri(comp.Algorithm), Sha512DigestUri);
+
+        throw new InvalidOperationException("No private key present in DCCSigningCredential.");
+    }
+
+    private static Byte[] ComputeRawSignature(DCCSigningCredential credential, String sigAlgUri, Byte[] canonicalSignedInfo)
+    {
+        if (credential.RsaKey is { } rsa)
+        {
+            var hashAlg = GetHashAlgorithmNameForSignatureUri(sigAlgUri);
+            return rsa.SignData(canonicalSignedInfo, hashAlg, RSASignaturePadding.Pkcs1);
+        }
+
+        if (credential.EcdsaKey is { } ec)
+        {
+            var hashAlg = GetHashAlgorithmNameForSignatureUri(sigAlgUri);
+            return ec.SignData(canonicalSignedInfo, hashAlg, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        }
+
+        if (credential.MLDsaKey is { } mldsa)
+            return mldsa.SignData(canonicalSignedInfo);
+
+        if (credential.SlhDsaKey is { } slh)
+            return slh.SignData(canonicalSignedInfo);
+
+        if (credential.CompositeKey is { } comp)
+            return comp.SignData(canonicalSignedInfo);
+
+        throw new InvalidOperationException("No private key present in DCCSigningCredential.");
+    }
+
+    private static Boolean VerifyRawSignatureWithKey(DCCVerificationKey key,
+                                                     String             sigAlgUri,
+                                                     Byte[]             canonicalSignedInfo,
+                                                     Byte[]             signatureBytes)
+    {
+        if (sigAlgUri is DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.RsaSha512)
+        {
+            if (key.RsaKey is null) return false;
+            return key.RsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetHashAlgorithmNameForSignatureUri(sigAlgUri), RSASignaturePadding.Pkcs1);
+        }
+
+        if (sigAlgUri is DCCSignatureAlgorithms.EcdsaSha256 or DCCSignatureAlgorithms.EcdsaSha384 or DCCSignatureAlgorithms.EcdsaSha512)
+        {
+            if (key.EcdsaKey is null) return false;
+            return key.EcdsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetHashAlgorithmNameForSignatureUri(sigAlgUri), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        }
+
+        if (sigAlgUri is DCCSignatureAlgorithms.MLDsa44 or DCCSignatureAlgorithms.MLDsa65 or DCCSignatureAlgorithms.MLDsa87)
+        {
+            if (key.MLDsaKey is null || DCCSignatureAlgorithms.GetUri(key.MLDsaKey.Algorithm) != sigAlgUri)
+                return false;
+            return key.MLDsaKey.VerifyData(canonicalSignedInfo, signatureBytes);
+        }
+
+        if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
+        {
+            if (key.SlhDsaKey is null || DCCSignatureAlgorithms.GetUri(key.SlhDsaKey.Algorithm) != sigAlgUri)
+                return false;
+            return key.SlhDsaKey.VerifyData(canonicalSignedInfo, signatureBytes);
+        }
+
+        if (DCCSignatureAlgorithms.CompositeMappings.Any(m => m.Uri == sigAlgUri))
+        {
+            if (key.CompositeKey is null || DCCSignatureAlgorithms.GetUri(key.CompositeKey.Algorithm) != sigAlgUri)
+                return false;
+            return key.CompositeKey.VerifyData(canonicalSignedInfo, signatureBytes);
+        }
+
+        return false;
+    }
+
+    private static X509Certificate2? TryExtractEmbeddedCertificate(XmlElement sigEl, XmlNamespaceManager nsMgr)
+    {
+        var certNode = sigEl.SelectSingleNode("ds:KeyInfo/ds:X509Data/ds:X509Certificate", nsMgr) as XmlElement;
+        if (certNode is null || String.IsNullOrWhiteSpace(certNode.InnerText))
+            return null;
+
+        try
+        {
+            var rawBytes = Convert.FromBase64String(certNode.InnerText.Trim());
+            return X509CertificateLoader.LoadCertificate(rawBytes);
+        }
+        catch (Exception ex) when (ex is FormatException or CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private static Boolean TryExtractEmbeddedRawPublicKey(XmlElement                                    sigEl,
+                                                          String                                        sigAlgUri,
+                                                          XmlNamespaceManager                           nsMgr,
+                                                          [NotNullWhen(true)] out DCCVerificationKey?   verificationKey)
+    {
+        verificationKey = null;
+
+        // 1. Check <ds:KeyValue><ds:RSAKeyValue>
+        if (sigEl.SelectSingleNode("ds:KeyInfo/ds:KeyValue", nsMgr) is XmlElement kvEl &&
+            kvEl.SelectSingleNode("ds:RSAKeyValue", nsMgr) is not null)
+        {
+            var rsaKv = new RSAKeyValue();
+            rsaKv.LoadXml(kvEl);
+            if (rsaKv.Key is not null)
+            {
+                verificationKey = DCCVerificationKey.CreateOwned(rsa: rsaKv.Key);
+                return true;
+            }
+        }
+
+        // 2. Check W3C XMLDSig 1.1 <dsig11:DEREncodedKeyValue>
+        if (sigEl.SelectSingleNode("ds:KeyInfo/dsig11:DEREncodedKeyValue", nsMgr) is XmlElement derEl &&
+            !String.IsNullOrWhiteSpace(derEl.InnerText))
+        {
+            Byte[] spki;
+            try
+            {
+                spki = Convert.FromBase64String(derEl.InnerText.Trim());
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (sigAlgUri is DCCSignatureAlgorithms.EcdsaSha256 or DCCSignatureAlgorithms.EcdsaSha384 or DCCSignatureAlgorithms.EcdsaSha512)
+                {
+                    var ecdsa = ECDsa.Create();
+                    ecdsa.ImportSubjectPublicKeyInfo(spki, out _);
+                    verificationKey = DCCVerificationKey.CreateOwned(ecdsa: ecdsa);
+                    return true;
+                }
+
+                if (sigAlgUri is DCCSignatureAlgorithms.MLDsa44 or DCCSignatureAlgorithms.MLDsa65 or DCCSignatureAlgorithms.MLDsa87)
+                {
+                    verificationKey = DCCVerificationKey.CreateOwned(mldsa: MLDsa.ImportSubjectPublicKeyInfo(spki));
+                    return true;
+                }
+
+                if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
+                {
+                    verificationKey = DCCVerificationKey.CreateOwned(slhdsa: SlhDsa.ImportSubjectPublicKeyInfo(spki));
+                    return true;
+                }
+
+                if (DCCSignatureAlgorithms.CompositeMappings.Any(m => m.Uri == sigAlgUri))
+                {
+                    verificationKey = DCCVerificationKey.CreateOwned(composite: CompositeMLDsa.ImportSubjectPublicKeyInfo(spki));
+                    return true;
+                }
+
+                if (sigAlgUri is DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.RsaSha512)
+                {
+                    var rsa = RSA.Create();
+                    rsa.ImportSubjectPublicKeyInfo(spki, out _);
+                    verificationKey = DCCVerificationKey.CreateOwned(rsa: rsa);
+                    return true;
+                }
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static Byte[] CanonicalizeDocumentExclusiveC14N(XmlDocument doc)
+        => CanonicalizeDocument(doc, ExcC14NUri);
+
+    private static Byte[] CanonicalizeDocument(XmlDocument doc, String c14nUri)
+    {
+        Transform transform = c14nUri switch
+        {
+            SignedXml.XmlDsigExcC14NWithCommentsTransformUrl => new XmlDsigExcC14NWithCommentsTransform(),
+            SignedXml.XmlDsigC14NTransformUrl                => new XmlDsigC14NTransform(),
+            SignedXml.XmlDsigC14NWithCommentsTransformUrl    => new XmlDsigC14NWithCommentsTransform(),
+            _                                                => new XmlDsigExcC14NTransform()
+        };
+
+        transform.LoadInput(doc);
+        using var stream = (Stream) transform.GetOutput(typeof(Stream));
+        using var ms     = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    private static Byte[] CanonicalizeElementExclusiveC14N(XmlElement element)
+        => CanonicalizeElement(element, ExcC14NUri);
+
+    private static Byte[] CanonicalizeElement(XmlElement element, String c14nUri)
+    {
+        // Load the subtree as an isolated XmlDocument so Exclusive C14N renders exact canonical bytes of <ds:SignedInfo>
+        var subDoc = LoadSecureXmlDocument(element.OuterXml);
+        return CanonicalizeDocument(subDoc, c14nUri);
+    }
+
+    private static void RemoveAllRootSignatures(XmlDocument doc)
+    {
+        if (doc.DocumentElement is null)
+            return;
+
+        var nsMgr = CreateNamespaceManager(doc);
+        var sigs  = doc.DocumentElement.SelectNodes("ds:Signature", nsMgr);
+        if (sigs is null)
+            return;
+
+        foreach (XmlNode sig in sigs)
+            sig.ParentNode?.RemoveChild(sig);
+    }
+
+    private static Byte[] ComputeHash(String digestAlgUri, Byte[] data) => digestAlgUri switch
+    {
+        Sha256DigestUri => SHA256.HashData(data),
+        Sha384DigestUri => SHA384.HashData(data),
+        Sha512DigestUri => SHA512.HashData(data),
+        _               => throw new NotSupportedException($"Unsupported XMLDSig DigestMethod '{digestAlgUri}'.")
+    };
+
+    private static HashAlgorithmName GetHashAlgorithmNameForSignatureUri(String sigAlgUri) => sigAlgUri switch
+    {
+        DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.EcdsaSha256 => HashAlgorithmName.SHA256,
+        DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.EcdsaSha384 => HashAlgorithmName.SHA384,
+        DCCSignatureAlgorithms.RsaSha512 or DCCSignatureAlgorithms.EcdsaSha512 => HashAlgorithmName.SHA512,
+        _ => throw new NotSupportedException($"No classical hash mapping for '{sigAlgUri}'.")
+    };
+
+    private static XmlNamespaceManager CreateNamespaceManager(XmlDocument doc)
+    {
+        var nsMgr = new XmlNamespaceManager(doc.NameTable);
+        nsMgr.AddNamespace("ds",     XmlDSigNs);
+        nsMgr.AddNamespace("dsig11", XmlDSig11Ns);
+        nsMgr.AddNamespace("xf2",    XPathFilter2Ns);
+        nsMgr.AddNamespace("dcc",    DCCSchema.NamespaceUri);
+        return nsMgr;
+    }
+
+    private static XmlDocument LoadSecureXmlDocument(String xmlText)
+    {
+        var xmlDoc = new XmlDocument
+        {
+            PreserveWhitespace = true,
+            XmlResolver        = null
+        };
+
+        using var sr = new StringReader(xmlText);
+        using var xr = XmlReader.Create(sr, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver   = null
+        });
+
+        xmlDoc.Load(xr);
+        return xmlDoc;
+    }
+
+    private static String SerializeExactUtf8(XmlDocument xmlDoc)
+    {
+        using var ms = new MemoryStream();
+        using (var writer = XmlWriter.Create(ms, new XmlWriterSettings
+        {
+            Encoding           = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            Indent             = false,
+            OmitXmlDeclaration = false
+        }))
+        {
+            xmlDoc.Save(writer);
+        }
+
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    #endregion
+}

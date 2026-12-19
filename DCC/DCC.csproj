@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>org.GraphDefined.Vanaheimr.DCC</AssemblyName>
+    <RootNamespace>org.GraphDefined.Vanaheimr.DCC</RootNamespace>
+    <PackageId>org.GraphDefined.Vanaheimr.DCC</PackageId>
+    <Description>PTB Digital Calibration Certificate (DCC v3.4.0 / D-SI v2.3.0) library for .NET 11 with MetrologicalCBOR.NET integration and Classical, Post-Quantum (ML-DSA / SLH-DSA), and Hybrid XMLDSig signatures.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>DCC;PTB;D-SI;Metrology;Calibration;MetrologicalCBOR;Eichrecht;PQC;ML-DSA;XMLDSig</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\MetrologicalCBOR.NET\MetrologicalCBOR\MetrologicalCBOR.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="org.GraphDefined.Vanaheimr.DCC.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schemas\v3.4.0\dcc.xsd"
+                      LogicalName="org.GraphDefined.Vanaheimr.DCC.Schemas.v3.4.0.dcc.xsd" />
+    <EmbeddedResource Include="Schemas\v3.4.0\SI_Format.xsd"
+                      LogicalName="org.GraphDefined.Vanaheimr.DCC.Schemas.v3.4.0.SI_Format.xsd" />
+    <EmbeddedResource Include="Schemas\v3.4.0\xmldsig-core-schema.xsd"
+                      LogicalName="org.GraphDefined.Vanaheimr.DCC.Schemas.v3.4.0.xmldsig-core-schema.xsd" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\NOTICE" Pack="true" PackagePath="\" />
+    <None Include="Schemas\v3.4.0\COPYING.LESSER" Pack="true" PackagePath="Schemas\v3.4.0\" />
+  </ItemGroup>
+
+</Project>

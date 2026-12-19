@@ -9,7 +9,7 @@
     <PackageVersion Include="Newtonsoft.Json"                  Version="13.0.4" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="11.0.1" />
 
-    <!-- Test dependencies (WWCP_DCC_Tests) -->
+    <!-- Test dependencies (DCCTests) -->
     <PackageVersion Include="coverlet.collector"        Version="10.1.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk"    Version="18.13.0" />
     <PackageVersion Include="NUnit"                     Version="5.0.0" />
