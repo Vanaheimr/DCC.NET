@@ -2,10 +2,13 @@
 
 [![CI](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml)
 [![Nightly](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml)
+[![DCC Conformance](https://github.com/Vanaheimr/DCCConformanceTests/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/DCCConformanceTests)
 [![.NET](https://img.shields.io/badge/.NET-11.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Modern **.NET 11** (`runtime-async=on`) library (**`Vanaheimr DCC.NET`**, `org.GraphDefined.Vanaheimr.DCC`) for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** — tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`) and **Post-Quantum / Hybrid XML Digital Signatures**.
+
+This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github.com/Vanaheimr/DCC.TS) (`@vanaheimr/dcc`). Cross-implementation interoperability is checked continuously by [`Vanaheimr/DCCConformanceTests`](https://github.com/Vanaheimr/DCCConformanceTests): `DCC.NET`, [`DCC.TS`](https://github.com/Vanaheimr/DCC.TS), PTB [`dcclib`](https://gitlab1.ptb.de/d-ptb/dcc/dcclib) (lxml XSD validation), and PTB [`dcc-js`](https://gitlab1.ptb.de/d-ptb/dcc/development/dcc-js) validate shared positive and negative DCC `3.4.0-rc.4` / D-SI `2.3.0` test vectors, and every writer's serialized certificates are read back by the other implementations and re-validated against the PTB XSD.
 
 ---
 
@@ -182,4 +185,6 @@ dotnet test DCCTests/DCCTests.csproj --configuration Release
   - Official PTB DCC Portal: https://ptb.de/dcc/
   - Official PTB XSD Repository: https://gitlab1.ptb.de/d-ptb/dcc/xsd-dcc
   - Digital Calibration Certificate Wiki: https://dccwiki.ptb.de/en/home
+  - DCC Cross-Implementation Conformance Tests: https://github.com/Vanaheimr/DCCConformanceTests
+  - Vanaheimr DCC.TS (TypeScript Counterpart): https://github.com/Vanaheimr/DCC.TS
   - Metrological CBOR (.NET Reference Implementation): https://github.com/Vanaheimr/MetrologicalCBOR.NET
