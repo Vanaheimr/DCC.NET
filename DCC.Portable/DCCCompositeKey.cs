@@ -17,7 +17,7 @@ public enum CompositeSignatureProvider
 }
 
 /// <summary>Creates composite keys for the existing DCC signing and verification APIs.</summary>
-public static class DCCCompositeKey
+public static partial class DCCCompositeKey
 {
     /// <summary>Resolves provider availability before any key operation. Operation failures are never retried.</summary>
     public static CompositeSignatureProvider ResolveProvider(CompositeMLDsaAlgorithm algorithm,
@@ -42,7 +42,7 @@ public static class DCCCompositeKey
         return key is PortableCompositeKey ? CompositeSignatureProvider.Portable : CompositeSignatureProvider.DotNet;
     }
 
-    /// <summary>Generates a new signing key. Portable private keys cannot be exported.</summary>
+    /// <summary>Generates a new signing key. Use encrypted PKCS#8 when persisting private keys.</summary>
     public static CompositeMLDsa GenerateKey(CompositeMLDsaAlgorithm algorithm,
                                              CompositeSignatureProvider provider = CompositeSignatureProvider.Auto)
         => ResolveProvider(algorithm, provider) == CompositeSignatureProvider.DotNet

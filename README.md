@@ -187,7 +187,35 @@ Both factory methods accept `CompositeSignatureProvider.Auto` (default),
 import. An operation failure never triggers a retry with a different provider.
 To force the portable implementation, pass `CompositeSignatureProvider.Portable`
 as the second argument. The key retains the selected implementation for its
-lifetime. Portable signing keys are ephemeral and private export is unsupported.
+lifetime.
+
+#### Private composite keys
+
+Use encrypted PKCS#8 for storage. Supply a password and a `PbeParameters`
+instance according to your application's key protection policy.
+
+```csharp
+Byte[] encrypted = signer.ExportEncryptedPkcs8PrivateKey(password, pbeParameters);
+using var restored = DCCCompositeKey.ImportEncryptedPkcs8PrivateKey(password, encrypted);
+String signedXml = dcc.SignToXmlString(restored);
+```
+
+The standard `CompositeMLDsa` export methods work with portable keys. The
+corresponding `DCCCompositeKey` imports accept an optional provider as their
+last argument. Private key export requires a signing key.
+
+| Format | Export on the key | Import on DCCCompositeKey |
+| --- | --- | --- |
+| Encrypted PKCS#8 DER | `ExportEncryptedPkcs8PrivateKey` | `ImportEncryptedPkcs8PrivateKey(password, der)` |
+| Encrypted PKCS#8 PEM | `ExportEncryptedPkcs8PrivateKeyPem` | `ImportFromEncryptedPem(pem, password)` |
+| PKCS#8 DER | `ExportPkcs8PrivateKey` | `ImportPkcs8PrivateKey(der)` |
+| PKCS#8 PEM | `ExportPkcs8PrivateKeyPem` | `ImportFromPem(pem)` |
+| RFC 10073 raw | `ExportCompositeMLDsaPrivateKey` | `ImportCompositeMLDsaPrivateKey(algorithm, raw)` |
+
+PKCS#8 carries the algorithm OID. For raw keys, obtain the algorithm from
+trusted metadata. Clear plaintext byte buffers with
+`CryptographicOperations.ZeroMemory` in a `finally` block. Plaintext PEM
+strings cannot be reliably cleared. Keep private keys out of logs and XML.
 
 `DCCCompositeKey.VerifyEmbedded(xml)` uses the same XML verifier with provider
 selection for embedded composite `DEREncodedKeyValue` elements. This checks

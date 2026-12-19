@@ -12,23 +12,25 @@ using Org.BouncyCastle.Security;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
-internal sealed class PortableCompositeKey : CompositeMLDsa
+internal sealed partial class PortableCompositeKey : CompositeMLDsa
 {
     private readonly CompositeProfile profile;
     private readonly MLDsaPublicKeyParameters quantumPublic;
     private readonly AsymmetricKeyParameter? traditionalPublic;
     private readonly RSA? rsa;
     private MLDsaPrivateKeyParameters? quantumPrivate;
+    private readonly Byte[]? privateSeed;
     private AsymmetricKeyParameter? traditionalPrivate;
 
     private PortableCompositeKey(CompositeProfile profile, MLDsaPublicKeyParameters publicKey,
                                  MLDsaPrivateKeyParameters? privateKey, AsymmetricKeyParameter? traditionalPublic,
-                                 AsymmetricKeyParameter? traditionalPrivate, RSA? rsa)
+                                 AsymmetricKeyParameter? traditionalPrivate, RSA? rsa, Byte[]? privateSeed = null)
         : base(profile.Algorithm)
     {
         this.profile = profile;
         quantumPublic = publicKey;
         quantumPrivate = privateKey;
+        this.privateSeed = privateSeed;
         this.traditionalPublic = traditionalPublic;
         this.traditionalPrivate = traditionalPrivate;
         this.rsa = rsa;
@@ -40,29 +42,24 @@ internal sealed class PortableCompositeKey : CompositeMLDsa
     internal static PortableCompositeKey Generate(CompositeProfile profile)
     {
         var random = new SecureRandom();
-        var generator = new MLDsaKeyPairGenerator();
-        generator.Init(new MLDsaKeyGenerationParameters(random, profile.Quantum.Parameters));
-        var pair = generator.GenerateKeyPair();
-        var pk = (MLDsaPublicKeyParameters) pair.Public;
-        var sk = (MLDsaPrivateKeyParameters) pair.Private;
         if (profile.RsaBits != 0)
-            return new(profile, pk, sk, null, null, RSA.Create(profile.RsaBits));
+            return CreatePrivate(profile, [], null, null, RSA.Create(profile.RsaBits));
 
         if (profile.Signer == "Ed25519")
         {
             var key = new Ed25519PrivateKeyParameters(random);
-            return new(profile, pk, sk, key.GeneratePublicKey(), key, null);
+            return CreatePrivate(profile, [], key.GeneratePublicKey(), key, null);
         }
         if (profile.Signer == "Ed448")
         {
             var key = new Ed448PrivateKeyParameters(random);
-            return new(profile, pk, sk, key.GeneratePublicKey(), key, null);
+            return CreatePrivate(profile, [], key.GeneratePublicKey(), key, null);
         }
 
         var ec = new ECKeyPairGenerator();
         ec.Init(new ECKeyGenerationParameters(Domain(profile), random));
         var keys = ec.GenerateKeyPair();
-        return new(profile, pk, sk, keys.Public, keys.Private, null);
+        return CreatePrivate(profile, [], keys.Public, keys.Private, null);
     }
 
     internal static PortableCompositeKey Import(CompositeProfile profile, Byte[] raw)
@@ -193,17 +190,12 @@ internal sealed class PortableCompositeKey : CompositeMLDsa
                    : rsa.VerifyData(message, traditional, profile.RsaHash, profile.Padding);
     }
 
-    protected override Int32 ExportCompositeMLDsaPrivateKeyCore(Span<Byte> destination)
-        => throw new CryptographicException("Portable private key export is not supported.");
-
-    protected override Boolean TryExportPkcs8PrivateKeyCore(Span<Byte> destination, out Int32 bytesWritten)
-        => throw new CryptographicException("Portable private key export is not supported.");
-
     protected override void Dispose(Boolean disposing)
     {
         if (disposing)
         {
             rsa?.Dispose();
+            CryptographicOperations.ZeroMemory(privateSeed);
             quantumPrivate = null;
             traditionalPrivate = null;
         }

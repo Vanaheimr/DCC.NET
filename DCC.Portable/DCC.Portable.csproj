@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../DCC/DCC.csproj" />
     <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
     <None Include="../README.md" Pack="true" PackagePath="/" />
     <None Include="../NOTICE" Pack="true" PackagePath="/" />
   </ItemGroup>

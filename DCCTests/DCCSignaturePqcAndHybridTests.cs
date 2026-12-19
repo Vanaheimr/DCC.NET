@@ -171,6 +171,109 @@ public sealed class DCCSignaturePqcAndHybridTests
         => DCCSignatureAlgorithms.CompositeMappings.Select(mapping => mapping.Alg);
 
     [TestCaseSource(nameof(AllCompositeAlgorithms))]
+    public void CompositePrivateKey_RoundTripsAcrossProviders(CompositeMLDsaAlgorithm algorithm)
+    {
+        var dcc = CreateSampleCalibratedDcc();
+        using var original = DCCCompositeKey.GenerateKey(algorithm, CompositeSignatureProvider.Portable);
+        var spki = original.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCCompositeKey.ImportSubjectPublicKeyInfo(spki);
+
+        void Check(CompositeMLDsa key)
+        {
+            Assert.That(key.Algorithm, Is.EqualTo(algorithm));
+            Assert.That(key.ExportSubjectPublicKeyInfo(), Is.EqualTo(spki));
+            var xml = dcc.SignToXmlString(key);
+            var check = DCCXmlSignature.Verify(xml, verifier, policy: DCCSignaturePolicy.RequireHybrid);
+            Assert.That(check.AllValid, Is.True, String.Join(Environment.NewLine, check.Errors));
+        }
+
+        var raw = original.ExportCompositeMLDsaPrivateKey();
+        try
+        {
+            Assert.Throws<CryptographicException>(() =>
+                DCCCompositeKey.ImportCompositeMLDsaPrivateKey(algorithm, raw.AsMemory(..^1), CompositeSignatureProvider.Portable).Dispose());
+            using var restored = DCCCompositeKey.ImportCompositeMLDsaPrivateKey(algorithm, raw);
+            Check(restored);
+            var pkcs8 = restored.ExportPkcs8PrivateKey();
+            try
+            {
+                using var portable = DCCCompositeKey.ImportPkcs8PrivateKey(pkcs8, CompositeSignatureProvider.Portable);
+                Check(portable);
+                Assert.That(portable.TryExportPkcs8PrivateKey(pkcs8.AsSpan(..^1), out var written), Is.False);
+                Assert.That(written, Is.Zero);
+                var again = portable.ExportCompositeMLDsaPrivateKey();
+                try
+                {
+                    Assert.That(CryptographicOperations.FixedTimeEquals(raw, again), Is.True);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(again);
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pkcs8);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(raw);
+        }
+
+        using var plainPem = DCCCompositeKey.ImportFromPem(original.ExportPkcs8PrivateKeyPem());
+        Check(plainPem);
+
+        // Low iteration count only for ephemeral test fixtures.
+        var pbe = new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 1000);
+        var encrypted = original.ExportEncryptedPkcs8PrivateKey("test-λ", pbe);
+        using var decrypted = DCCCompositeKey.ImportEncryptedPkcs8PrivateKey("test-λ", encrypted);
+        Check(decrypted);
+        var pem = decrypted.ExportEncryptedPkcs8PrivateKeyPem("test-λ", pbe);
+        using var imported = DCCCompositeKey.ImportFromEncryptedPem(pem, "test-λ", CompositeSignatureProvider.Portable);
+        Check(imported);
+        using var bytePassword = DCCCompositeKey.ImportFromEncryptedPem(pem, "test-λ"u8, CompositeSignatureProvider.Portable);
+        Check(bytePassword);
+        Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportEncryptedPkcs8PrivateKey("wrong", encrypted).Dispose());
+        Assert.Throws<CryptographicException>(() => verifier.ExportPkcs8PrivateKey());
+        Assert.Throws<CryptographicException>(() => verifier.ExportCompositeMLDsaPrivateKey());
+    }
+
+    [Test]
+    public void CompositePrivateKey_RejectsWrongCurveAndInvalidContainers()
+    {
+        const CompositeSignatureProvider provider = CompositeSignatureProvider.Portable;
+        using var key = DCCCompositeKey.GenerateKey(CompositeMLDsaAlgorithm.MLDsa65WithECDsaP256, provider);
+        var raw = key.ExportCompositeMLDsaPrivateKey();
+        try
+        {
+            Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportCompositeMLDsaPrivateKey(
+                CompositeMLDsaAlgorithm.MLDsa65WithECDsaBrainpoolP256r1, raw, provider).Dispose());
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(raw);
+        }
+
+        var der = key.ExportPkcs8PrivateKey();
+        var trailing = new Byte[der.Length + 1];
+        try
+        {
+            der.CopyTo(trailing, 0);
+            Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportPkcs8PrivateKey(trailing).Dispose());
+            Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportPkcs8PrivateKey(der.AsMemory(..^1)).Dispose());
+            Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportPkcs8PrivateKey(key.ExportSubjectPublicKeyInfo()).Dispose());
+            var pem = key.ExportPkcs8PrivateKeyPem();
+            Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportFromPem(pem + Environment.NewLine + pem).Dispose());
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(der);
+            CryptographicOperations.ZeroMemory(trailing);
+        }
+    }
+
+    [TestCaseSource(nameof(AllCompositeAlgorithms))]
     public void PortableComposite_RoundTripsWithAutomaticProvider(CompositeMLDsaAlgorithm algorithm)
     {
         var supported = CompositeMLDsa.IsAlgorithmSupported(algorithm);
