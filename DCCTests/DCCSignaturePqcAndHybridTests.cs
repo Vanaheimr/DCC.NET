@@ -167,6 +167,57 @@ public sealed class DCCSignaturePqcAndHybridTests
         }
     }
 
+    private static IEnumerable<CompositeMLDsaAlgorithm> AllCompositeAlgorithms
+        => DCCSignatureAlgorithms.CompositeMappings.Select(mapping => mapping.Alg);
+
+    [TestCaseSource(nameof(AllCompositeAlgorithms))]
+    public void PortableComposite_RoundTripsWithAutomaticProvider(CompositeMLDsaAlgorithm algorithm)
+    {
+        var supported = CompositeMLDsa.IsAlgorithmSupported(algorithm);
+        var expected = supported ? CompositeSignatureProvider.DotNet : CompositeSignatureProvider.Portable;
+        using var key = DCCCompositeKey.GenerateKey(algorithm, CompositeSignatureProvider.Portable);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCCompositeKey.ImportSubjectPublicKeyInfo(spki);
+        var xml = CreateSampleCalibratedDcc().SignToXmlString(key);
+        var trusted = DCCXmlSignature.Verify(xml, verifier, policy: DCCSignaturePolicy.RequireHybrid);
+        var embedded = DCCCompositeKey.VerifyEmbedded(xml, policy: DCCSignaturePolicy.RequireHybrid);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(DCCCompositeKey.GetProvider(key), Is.EqualTo(CompositeSignatureProvider.Portable));
+            Assert.That(DCCCompositeKey.GetProvider(verifier), Is.EqualTo(expected));
+            Assert.That(verifier.ExportSubjectPublicKeyInfo(), Is.EqualTo(spki));
+            Assert.That(trusted.AllValid, Is.True, String.Join(Environment.NewLine, trusted.Errors));
+            Assert.That(embedded.AllValid, Is.True, String.Join(Environment.NewLine, embedded.Errors));
+            if (!supported)
+                Assert.Throws<PlatformNotSupportedException>(() =>
+                    DCCCompositeKey.GenerateKey(algorithm, CompositeSignatureProvider.DotNet).Dispose());
+        }
+    }
+
+    [Test]
+    public void CompositeAuto_SelectsProviderAndRejectsMalformedSpki()
+    {
+        var algorithm = CompositeMLDsaAlgorithm.MLDsa44WithEd25519;
+        using var key = DCCCompositeKey.GenerateKey(algorithm);
+        var expected = CompositeMLDsa.IsAlgorithmSupported(algorithm)
+                           ? CompositeSignatureProvider.DotNet
+                           : CompositeSignatureProvider.Portable;
+        Assert.That(DCCCompositeKey.GetProvider(key), Is.EqualTo(expected));
+        Byte[] message = [1, 2, 3];
+        Byte[] context = [4, 5];
+        var signature = key.SignData(message, context);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCCompositeKey.ImportSubjectPublicKeyInfo(spki, CompositeSignatureProvider.Portable);
+        Assert.That(verifier.VerifyData(message, signature, context), Is.True);
+        Assert.That(verifier.VerifyData(message, signature), Is.False);
+        Assert.Throws<CryptographicException>(() => verifier.SignData(message));
+        Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportSubjectPublicKeyInfo(spki.AsMemory(..^1)).Dispose());
+        Byte[] trailing = [.. spki, 0];
+        Assert.Throws<CryptographicException>(() => DCCCompositeKey.ImportSubjectPublicKeyInfo(trailing).Dispose());
+        Assert.Throws<ArgumentOutOfRangeException>(() => DCCCompositeKey.ResolveProvider(algorithm, (CompositeSignatureProvider) 99));
+    }
+
     private static readonly CompositeMLDsaAlgorithm[] CandidateCompositeAlgorithms =
     [
         CompositeMLDsaAlgorithm.MLDsa44WithECDsaP256,

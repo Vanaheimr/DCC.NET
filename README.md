@@ -22,7 +22,7 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
 - **Classical, Post-Quantum (PQC), and Hybrid XMLDSig (`DCCXmlSignature`):**
   - **Classical:** RSA (`rsa-sha256/384/512`) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
   - **Post-Quantum (PQC):** Native `.NET 11` NIST FIPS 204 **`ML-DSA`** (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 **`SLH-DSA`** (`SlhDsa`).
-  - **Atomic Composite Hybrid:** Native `.NET 11` IETF LAMPS **`CompositeMLDsa`** (e.g. `MLDsa65WithECDsaP256`, `MLDsa65WithECDsaP384`, `MLDsa87WithECDsaP384`).
+  - **Atomic Composite Hybrid** supports the platform's `CompositeMLDsa` algorithms and all 18 RFC 10073 profiles through the optional [portable provider](#portable-composite-ml-dsa).
   - **Dual Parallel Hybrid & Multi-Signature Co-Signing:** Attaches independent Classical + Post-Quantum `<ds:Signature>` blocks via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`), verified under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
 - **Complete D-SI v2.3.0 Domain Model (`DCC/DSI/`):**
   - `DSIUnit` (verbatim XML preservation + multi-prefix compound unit normalization), `DSIUnitPid` & `DSIQuantityKindPid` (BIPM SIDF & QUDT v3, including `W` / `VA` / `var` disambiguation).
@@ -163,6 +163,36 @@ var dualCheck = DCCXmlSignature.Verify(
 ```
 
 ---
+
+### Portable Composite ML-DSA
+
+Reference `DCC.Portable/DCC.Portable.csproj` (package
+`org.GraphDefined.Vanaheimr.DCC.Portable`) to enable all 18
+[RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html) profiles. The core
+library remains independent of Bouncy Castle. The portable provider uses
+Bouncy Castle for ML-DSA, ECDSA, EdDSA and SHAKE, and .NET for RSA.
+
+```csharp
+using var signer = DCCCompositeKey.GenerateKey(CompositeMLDsaAlgorithm.MLDsa87WithEd448);
+var provider = DCCCompositeKey.GetProvider(signer);
+var xml = dcc.SignToXmlString(signer);
+
+// In production, provision the verifier with the trusted SPKI separately.
+using var verifier = DCCCompositeKey.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo());
+var result = DCCXmlSignature.Verify(xml, verifier, policy: DCCSignaturePolicy.RequireHybrid);
+```
+
+Both factory methods accept `CompositeSignatureProvider.Auto` (default),
+`DotNet` or `Portable`. Auto checks platform support before generation or
+import. An operation failure never triggers a retry with a different provider.
+To force the portable implementation, pass `CompositeSignatureProvider.Portable`
+as the second argument. The key retains the selected implementation for its
+lifetime. Portable signing keys are ephemeral and private export is unsupported.
+
+`DCCCompositeKey.VerifyEmbedded(xml)` uses the same XML verifier with provider
+selection for embedded composite `DEREncodedKeyValue` elements. This checks
+integrity only. Use a separately trusted key to authenticate the signer.
+X.509 certificate key handling remains platform dependent.
 
 ## Requirements & Build
 

@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DCC\DCC.csproj" />
+    <ProjectReference Include="../DCC.Portable/DCC.Portable.csproj" />
   </ItemGroup>
 
   <ItemGroup>

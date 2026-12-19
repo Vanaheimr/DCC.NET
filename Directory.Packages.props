@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <!-- Runtime dependencies -->
+    <PackageVersion Include="BouncyCastle.Cryptography"        Version="2.7.0" />
     <PackageVersion Include="Newtonsoft.Json"                  Version="13.0.4" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="11.0.1" />
 

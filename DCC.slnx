@@ -3,5 +3,6 @@
     <Project Path="../MetrologicalCBOR.NET/MetrologicalCBOR/MetrologicalCBOR.csproj" />
   </Folder>
   <Project Path="DCC/DCC.csproj" />
+  <Project Path="DCC.Portable/DCC.Portable.csproj" />
   <Project Path="DCCTests/DCCTests.csproj" />
 </Solution>

@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="org.GraphDefined.Vanaheimr.DCC.Tests" />
+    <InternalsVisibleTo Include="org.GraphDefined.Vanaheimr.DCC.Portable" />
   </ItemGroup>
 
   <ItemGroup>
