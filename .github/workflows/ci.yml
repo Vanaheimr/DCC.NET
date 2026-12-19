@@ -25,12 +25,12 @@ jobs:
 
     steps:
       - name: Checkout WWCP_DCC
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: WWCP_DCC
 
       - name: Checkout sibling MetrologicalCBOR.NET
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Vanaheimr/MetrologicalCBOR.NET
           path: MetrologicalCBOR.NET
