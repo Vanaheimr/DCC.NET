@@ -1,0 +1,29 @@
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{csproj,props,targets,slnx,xsd,xml,config,yml,yaml,json}]
+indent_size = 2
+
+[*.{cs,csx}]
+# GraphDefined / Vanaheimr / OpenChargingCloud house style
+dotnet_style_predefined_type_for_locals_parameters_members = false:none
+dotnet_style_predefined_type_for_member_access = false:none
+dotnet_diagnostic.CA1707.severity = none
+
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_pattern_matching_over_as_with_null_check = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+dotnet_style_require_accessibility_modifiers = always:suggestion
+
+csharp_space_around_binary_operators = ignore
+csharp_space_after_cast = ignore

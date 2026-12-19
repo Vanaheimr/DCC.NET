@@ -1,0 +1,76 @@
+<Project>
+
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))"
+          Condition="Exists($([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../')))" />
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Features>$(Features);runtime-async=on</Features>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+
+    <Authors>Achim Friedland</Authors>
+    <Company>GraphDefined GmbH</Company>
+    <Copyright>Copyright (c) 2023-2026 GraphDefined GmbH</Copyright>
+    <RepositoryUrl>https://github.com/OpenChargingCloud/WWCP_DCC</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+
+  <Target Name="StampGitProvenance"
+          BeforeTargets="GetAssemblyAttributes">
+
+    <Exec Command="git -C &quot;$(MSBuildProjectDirectory)&quot; rev-parse --show-toplevel"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitToplevel" />
+      <Output TaskParameter="ExitCode"      PropertyName="_GitToplevelExitCode" />
+    </Exec>
+
+    <Exec Command="git -C &quot;$(MSBuildProjectDirectory)&quot; rev-parse HEAD"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitHead" />
+      <Output TaskParameter="ExitCode"      PropertyName="_GitHeadExitCode" />
+    </Exec>
+
+    <Exec Command="git -C &quot;$(MSBuildProjectDirectory)&quot; status --porcelain"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GitStatusLine" />
+      <Output TaskParameter="ExitCode"      PropertyName="_GitStatusExitCode" />
+    </Exec>
+
+    <PropertyGroup>
+      <_GitChangedFiles>@(_GitStatusLine->Count())</_GitChangedFiles>
+      <_GitRepository Condition="'$(_GitToplevelExitCode)' == '0' and '$(_GitToplevel)' != ''">$([System.IO.Path]::GetFileName($(_GitToplevel.Trim())))</_GitRepository>
+      <_GitRepository Condition="'$(_GitRepository)' == ''">unknown</_GitRepository>
+      <_GitCommit     Condition="'$(_GitHeadExitCode)' == '0' and '$(_GitHead)' != ''">$(_GitHead.Trim())</_GitCommit>
+      <_GitCommit     Condition="'$(_GitCommit)' != '' and ('$(_GitStatusExitCode)' != '0' or '$(_GitChangedFiles)' != '0')">$(_GitCommit)-dirty</_GitCommit>
+      <_GitCommit     Condition="'$(_GitCommit)' == ''">unknown</_GitCommit>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>GitRepository</_Parameter1>
+        <_Parameter2>$(_GitRepository)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>GitCommit</_Parameter1>
+        <_Parameter2>$(_GitCommit)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+
+  </Target>
+
+</Project>
