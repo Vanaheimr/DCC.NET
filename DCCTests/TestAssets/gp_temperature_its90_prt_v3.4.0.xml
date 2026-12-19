@@ -1,0 +1,346 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PTB Good-Practice DCC v3.4.0: ITS-90 Standard Platinum Resistance Thermometer (SPRT Pt25).
+     Exercises non-canonical xs:all administrativeData ordering, formula with interval domain/codomain,
+     ITS-90 fixed-point calibration tables, Kelvin/Celsius si:hybrid, and significant trailing-zero preservation. -->
+<dcc:digitalCalibrationCertificate
+        xmlns:dcc="https://ptb.de/dcc"
+        xmlns:si="https://ptb.de/si"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="https://ptb.de/dcc https://ptb.de/dcc/v3.4.0-rc.4/dcc.xsd"
+        schemaVersion="3.4.0-rc.4">
+    <dcc:reportTitle>
+        <dcc:content lang="de">Kalibrierschein</dcc:content>
+        <dcc:content lang="en">Calibration Certificate</dcc:content>
+    </dcc:reportTitle>
+    <dcc:administrativeData>
+        <!-- Deliberately non-canonical xs:all ordering to verify order-independent parsing -->
+        <dcc:customer>
+            <dcc:name>
+                <dcc:content lang="de">Thüringer Landesamt für Verbraucherschutz — Eichdirektion</dcc:content>
+            </dcc:name>
+            <dcc:eMail>metrologie@tlv.thueringen.de</dcc:eMail>
+            <dcc:location>
+                <dcc:countryCode>DE</dcc:countryCode>
+                <dcc:postCode>98693</dcc:postCode>
+                <dcc:city>Ilmenau</dcc:city>
+                <dcc:street>Am Ehrenberg</dcc:street>
+                <dcc:streetNo>8</dcc:streetNo>
+            </dcc:location>
+        </dcc:customer>
+        <dcc:statements>
+            <dcc:statement id="stmt_its90">
+                <dcc:name>
+                    <dcc:content lang="en">ITS-90 Traceability Statement</dcc:content>
+                </dcc:name>
+                <dcc:countryCodeISO3166_1>DE</dcc:countryCodeISO3166_1>
+                <dcc:convention>ITS-90</dcc:convention>
+                <dcc:traceable>true</dcc:traceable>
+                <dcc:norm>ITS-90</dcc:norm>
+                <dcc:norm>DIN EN ISO/IEC 17025:2018</dcc:norm>
+                <dcc:declaration>
+                    <dcc:content lang="en">Traceable to national realization of the International Temperature Scale of 1990 (ITS-90).</dcc:content>
+                </dcc:declaration>
+                <dcc:valid>true</dcc:valid>
+                <dcc:date>2026-11-20</dcc:date>
+                <dcc:period>P3Y</dcc:period>
+            </dcc:statement>
+        </dcc:statements>
+        <dcc:coreData>
+            <dcc:countryCodeISO3166_1>DE</dcc:countryCodeISO3166_1>
+            <dcc:usedLangCodeISO639_1>de</dcc:usedLangCodeISO639_1>
+            <dcc:usedLangCodeISO639_1>en</dcc:usedLangCodeISO639_1>
+            <dcc:mandatoryLangCodeISO639_1>de</dcc:mandatoryLangCodeISO639_1>
+            <dcc:uniqueIdentifier>PTB-TEMP-2026-7410</dcc:uniqueIdentifier>
+            <dcc:receiptDate>2026-11-10</dcc:receiptDate>
+            <dcc:beginPerformanceDate>2026-11-12</dcc:beginPerformanceDate>
+            <dcc:endPerformanceDate>2026-11-19</dcc:endPerformanceDate>
+            <dcc:performanceLocation>laboratory</dcc:performanceLocation>
+            <dcc:issueDate>2026-11-20</dcc:issueDate>
+        </dcc:coreData>
+        <dcc:respPersons>
+            <dcc:respPerson>
+                <dcc:person>
+                    <dcc:name>
+                        <dcc:content>Dr. Heinrich Callendar</dcc:content>
+                    </dcc:name>
+                    <dcc:eMail>thermometrie@ptb.de</dcc:eMail>
+                </dcc:person>
+                <dcc:role>Working Group 7.42 Contact Thermometry</dcc:role>
+                <dcc:mainSigner>true</dcc:mainSigner>
+                <dcc:cryptElectronicSignature>true</dcc:cryptElectronicSignature>
+            </dcc:respPerson>
+        </dcc:respPersons>
+        <dcc:calibrationLaboratory>
+            <dcc:calibrationLaboratoryCode>PTB-7.4</dcc:calibrationLaboratoryCode>
+            <dcc:contact>
+                <dcc:name>
+                    <dcc:content lang="de">Physikalisch-Technische Bundesanstalt (PTB) — Abteilung 7 Temperatur und Synchrotronstrahlung</dcc:content>
+                </dcc:name>
+                <dcc:location>
+                    <dcc:street>Abbestraße</dcc:street>
+                    <dcc:streetNo>2-12</dcc:streetNo>
+                    <dcc:postCode>10587</dcc:postCode>
+                    <dcc:city>Berlin</dcc:city>
+                    <dcc:countryCode>DE</dcc:countryCode>
+                </dcc:location>
+            </dcc:contact>
+            <dcc:cryptElectronicSeal>true</dcc:cryptElectronicSeal>
+        </dcc:calibrationLaboratory>
+        <dcc:items>
+            <dcc:item id="item_sprt_pt25">
+                <dcc:name>
+                    <dcc:content lang="de">Normal-Platin-Widerstandsthermometer Pt25</dcc:content>
+                    <dcc:content lang="en">Standard Platinum Resistance Thermometer (SPRT Pt25)</dcc:content>
+                </dcc:name>
+                <dcc:equipmentClass>
+                    <dcc:reference>ECLASS-14.0</dcc:reference>
+                    <dcc:classID>32-12-03-01</dcc:classID>
+                </dcc:equipmentClass>
+                <dcc:manufacturer>
+                    <dcc:name>
+                        <dcc:content>Rosemount Metrology Instruments</dcc:content>
+                    </dcc:name>
+                </dcc:manufacturer>
+                <dcc:model>162CE-25.5</dcc:model>
+                <dcc:identifications>
+                    <dcc:identification>
+                        <dcc:issuer>manufacturer</dcc:issuer>
+                        <dcc:value>SPRT-5519</dcc:value>
+                        <dcc:name>
+                            <dcc:content lang="en">Serial Number</dcc:content>
+                        </dcc:name>
+                    </dcc:identification>
+                </dcc:identifications>
+                <dcc:itemQuantities>
+                    <dcc:itemQuantity index="0">
+                        <dcc:name>
+                            <dcc:content lang="en">Nominal Resistance at 0 °C</dcc:content>
+                        </dcc:name>
+                        <si:real>
+                            <si:value>25.5000</si:value>
+                            <si:unit>\ohm</si:unit>
+                            <si:unitPidSIDF>https://si-digital-framework.org/SI/units/ohm</si:unitPidSIDF>
+                        </si:real>
+                    </dcc:itemQuantity>
+                    <dcc:itemQuantity index="1">
+                        <dcc:name>
+                            <dcc:content lang="en">Calibrated ITS-90 Sub-Range</dcc:content>
+                        </dcc:name>
+                        <si:realInterval>
+                            <si:label>ITS-90 Sub-Range Hg to Zn</si:label>
+                            <si:valueLowerBoundIncluded>-38.8344</si:valueLowerBoundIncluded>
+                            <si:valueUpperBoundIncluded>419.5270</si:valueUpperBoundIncluded>
+                            <si:unit>\degreecelsius</si:unit>
+                            <si:unitPidSIDF>https://si-digital-framework.org/SI/units/degreeCelsius</si:unitPidSIDF>
+                        </si:realInterval>
+                    </dcc:itemQuantity>
+                </dcc:itemQuantities>
+            </dcc:item>
+        </dcc:items>
+        <dcc:refTypeDefinitions>
+            <dcc:refTypeDefinition>
+                <dcc:name>
+                    <dcc:content lang="en">Basic Metrology RefTypes</dcc:content>
+                </dcc:name>
+                <dcc:namespace>basic</dcc:namespace>
+                <dcc:link>https://ptb.de/dcc/refTypes/basic</dcc:link>
+                <dcc:release>3.4.0</dcc:release>
+            </dcc:refTypeDefinition>
+            <dcc:refTypeDefinition>
+                <dcc:name>
+                    <dcc:content lang="en">GP Temperature RefTypes</dcc:content>
+                </dcc:name>
+                <dcc:namespace>gpTemp</dcc:namespace>
+                <dcc:link>https://ptb.de/dcc/refTypes/gpTemp</dcc:link>
+                <dcc:release>1.2.0</dcc:release>
+            </dcc:refTypeDefinition>
+        </dcc:refTypeDefinitions>
+        <dcc:dccSoftware>
+            <dcc:software>
+                <dcc:name>
+                    <dcc:content>Vanaheimr DCC.NET</dcc:content>
+                </dcc:name>
+                <dcc:release>1.0.0</dcc:release>
+                <dcc:type>library</dcc:type>
+            </dcc:software>
+        </dcc:dccSoftware>
+    </dcc:administrativeData>
+    <dcc:measurementResults>
+        <dcc:usedMethods>
+            <dcc:usedMethod refType="gpTemp_its90FixedPoint">
+                <dcc:name>
+                    <dcc:content lang="en">Calibration at Defining Fixed Points of the ITS-90</dcc:content>
+                </dcc:name>
+                <dcc:norm>ITS-90</dcc:norm>
+                <dcc:usedMethodQuantities>
+                    <dcc:usedMethodQuantity>
+                        <dcc:name>
+                            <dcc:content lang="en">Excitation Current (Extrapolated to 0 mA via 1 mA / sqrt(2) mA)</dcc:content>
+                        </dcc:name>
+                        <si:real>
+                            <si:value>1.000</si:value>
+                            <si:unit>\milli\ampere</si:unit>
+                        </si:real>
+                    </dcc:usedMethodQuantity>
+                </dcc:usedMethodQuantities>
+            </dcc:usedMethod>
+        </dcc:usedMethods>
+        <dcc:measurementResult>
+            <dcc:name>
+                <dcc:content lang="en">ITS-90 Fixed-Point Calibration &amp; Deviation Function</dcc:content>
+            </dcc:name>
+            <dcc:results>
+                <dcc:result refType="gpTemp_fixedPointTable">
+                    <dcc:name>
+                        <dcc:content lang="en">Fixed-Point Temperatures and Resistance Ratios</dcc:content>
+                    </dcc:name>
+                    <dcc:data>
+                        <dcc:quantity id="qty_tpw_hybrid" refType="basic_referenceValue">
+                            <dcc:name>
+                                <dcc:content lang="en">Triple Point of Water Reference Temperature</dcc:content>
+                            </dcc:name>
+                            <si:hybrid>
+                                <si:real>
+                                    <si:label>T_TPW</si:label>
+                                    <si:value>273.1600</si:value>
+                                    <si:unit>\kelvin</si:unit>
+                                    <si:unitPidSIDF>https://si-digital-framework.org/SI/units/kelvin</si:unitPidSIDF>
+                                    <si:measurementUncertaintyUnivariate>
+                                        <si:expandedMU>
+                                            <si:valueExpandedMU>0.0001</si:valueExpandedMU>
+                                            <si:coverageFactor>2</si:coverageFactor>
+                                            <si:coverageProbability>0.95</si:coverageProbability>
+                                            <si:distribution>normal</si:distribution>
+                                        </si:expandedMU>
+                                    </si:measurementUncertaintyUnivariate>
+                                </si:real>
+                                <si:real>
+                                    <si:label>t_TPW</si:label>
+                                    <si:value>0.0100</si:value>
+                                    <si:unit>\degreecelsius</si:unit>
+                                    <si:unitPidSIDF>https://si-digital-framework.org/SI/units/degreeCelsius</si:unitPidSIDF>
+                                    <si:measurementUncertaintyUnivariate>
+                                        <si:expandedMU>
+                                            <si:valueExpandedMU>0.0001</si:valueExpandedMU>
+                                            <si:coverageFactor>2</si:coverageFactor>
+                                            <si:coverageProbability>0.95</si:coverageProbability>
+                                            <si:distribution>normal</si:distribution>
+                                        </si:expandedMU>
+                                    </si:measurementUncertaintyUnivariate>
+                                </si:real>
+                            </si:hybrid>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_tpw_resistance" refType="basic_measuredValue">
+                            <dcc:name>
+                                <dcc:content lang="en">Resistance at the Triple Point of Water R(273.16 K)</dcc:content>
+                            </dcc:name>
+                            <si:real>
+                                <si:uniqueID>r_tpw</si:uniqueID>
+                                <si:label>R_TPW</si:label>
+                                <si:value>25.54320</si:value>
+                                <si:unit>\ohm</si:unit>
+                                <si:unitPidSIDF>https://si-digital-framework.org/SI/units/ohm</si:unitPidSIDF>
+                                <si:significantDigit>-5</si:significantDigit>
+                                <si:measurementUncertaintyUnivariate>
+                                    <si:expandedMU>
+                                        <si:valueExpandedMU>0.00002</si:valueExpandedMU>
+                                        <si:coverageFactor>2</si:coverageFactor>
+                                        <si:coverageProbability>0.95</si:coverageProbability>
+                                        <si:distribution>normal</si:distribution>
+                                    </si:expandedMU>
+                                </si:measurementUncertaintyUnivariate>
+                            </si:real>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_fixed_point_temps" refType="basic_referenceValue">
+                            <dcc:name>
+                                <dcc:content lang="en">Defining Fixed-Point Temperatures t_90 (Hg, TPW, Ga, In, Sn, Zn)</dcc:content>
+                            </dcc:name>
+                            <si:realListXMLList>
+                                <si:labelXMLList>Hg TPW Ga In Sn Zn</si:labelXMLList>
+                                <si:valueXMLList>-38.8344 0.0100 29.7646 156.5985 231.9280 419.5270</si:valueXMLList>
+                                <si:unitXMLList>\degreecelsius</si:unitXMLList>
+                                <si:measurementUncertaintyUnivariateXMLList>
+                                    <si:expandedMUXMLList>
+                                        <si:valueExpandedMUXMLList>0.0005 0.0001 0.0004 0.0008 0.0010 0.0015</si:valueExpandedMUXMLList>
+                                        <si:coverageFactorXMLList>2</si:coverageFactorXMLList>
+                                        <si:coverageProbabilityXMLList>0.95</si:coverageProbabilityXMLList>
+                                        <si:distributionXMLList>normal</si:distributionXMLList>
+                                    </si:expandedMUXMLList>
+                                </si:measurementUncertaintyUnivariateXMLList>
+                            </si:realListXMLList>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_resistance_ratios" refType="basic_measuredValue">
+                            <dcc:name>
+                                <dcc:content lang="en">Measured Resistance Ratios W(t_90) = R(t_90) / R(273.16 K)</dcc:content>
+                            </dcc:name>
+                            <si:realListXMLList>
+                                <si:valueXMLList>0.84414210 1.00000000 1.11813890 1.60979820 1.89279750 2.56891240</si:valueXMLList>
+                                <si:unitXMLList>\one</si:unitXMLList>
+                                <si:measurementUncertaintyUnivariateXMLList>
+                                    <si:expandedMUXMLList>
+                                        <si:valueExpandedMUXMLList>0.00000190 0.00000040 0.00000150 0.00000310 0.00000390 0.00000580</si:valueExpandedMUXMLList>
+                                        <si:coverageFactorXMLList>2</si:coverageFactorXMLList>
+                                        <si:coverageProbabilityXMLList>0.95</si:coverageProbabilityXMLList>
+                                        <si:distributionXMLList>normal</si:distributionXMLList>
+                                    </si:expandedMUXMLList>
+                                </si:measurementUncertaintyUnivariateXMLList>
+                            </si:realListXMLList>
+                        </dcc:quantity>
+                    </dcc:data>
+                </dcc:result>
+                <dcc:result refType="gpTemp_deviationFunction">
+                    <dcc:name>
+                        <dcc:content lang="en">ITS-90 Deviation Function above 0 °C</dcc:content>
+                    </dcc:name>
+                    <dcc:data>
+                        <dcc:formula id="fm_its90_dev">
+                            <dcc:latex>\Delta W(W) = a \cdot (W - 1) + b \cdot (W - 1)^2</dcc:latex>
+                            <dcc:parameters>
+                                <dcc:parameter index="0">
+                                    <dcc:name><dcc:content>a</dcc:content></dcc:name>
+                                    <si:real>
+                                        <si:value>-0.0001425</si:value>
+                                        <si:unit>\one</si:unit>
+                                    </si:real>
+                                </dcc:parameter>
+                                <dcc:parameter index="1">
+                                    <dcc:name><dcc:content>b</dcc:content></dcc:name>
+                                    <si:real>
+                                        <si:value>0.0000184</si:value>
+                                        <si:unit>\one</si:unit>
+                                    </si:real>
+                                </dcc:parameter>
+                            </dcc:parameters>
+                            <dcc:variables>
+                                <dcc:variable>
+                                    <dcc:name><dcc:content>W</dcc:content></dcc:name>
+                                    <dcc:inputQuantityRefList>
+                                        <dcc:ref refId="qty_resistance_ratios"/>
+                                    </dcc:inputQuantityRefList>
+                                    <dcc:domain>
+                                        <dcc:primitiveQuantity>
+                                            <si:realInterval>
+                                                <si:valueLowerBoundIncluded>1.00000000</si:valueLowerBoundIncluded>
+                                                <si:valueUpperBoundIncluded>2.56891240</si:valueUpperBoundIncluded>
+                                                <si:unit>\one</si:unit>
+                                            </si:realInterval>
+                                        </dcc:primitiveQuantity>
+                                    </dcc:domain>
+                                </dcc:variable>
+                            </dcc:variables>
+                            <dcc:codomain>
+                                <dcc:primitiveQuantity>
+                                    <si:realInterval>
+                                        <si:valueLowerBoundIncluded>-0.00200000</si:valueLowerBoundIncluded>
+                                        <si:valueUpperBoundIncluded>0.00200000</si:valueUpperBoundIncluded>
+                                        <si:unit>\one</si:unit>
+                                    </si:realInterval>
+                                </dcc:primitiveQuantity>
+                            </dcc:codomain>
+                        </dcc:formula>
+                    </dcc:data>
+                </dcc:result>
+            </dcc:results>
+        </dcc:measurementResult>
+    </dcc:measurementResults>
+</dcc:digitalCalibrationCertificate>

@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PTB Good-Practice DCC v3.4.0: Pneumatic / Hydraulic Pressure Balance & Transducer (DKD-R 6-1, 0.5 .. 10.0 MPa).
+     Exercises <si:constant>, <si:dependenciesMU> with <si:correlations>, asymmetric <si:coverageIntervalMU>,
+     ascending/descending hysteresis calibration curves, and multi-part <dcc:richContentType> (text + file + formula). -->
+<dcc:digitalCalibrationCertificate
+        xmlns:dcc="https://ptb.de/dcc"
+        xmlns:si="https://ptb.de/si"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="https://ptb.de/dcc https://ptb.de/dcc/v3.4.0-rc.4/dcc.xsd"
+        schemaVersion="3.4.0-rc.4">
+    <dcc:reportTitle>
+        <dcc:content lang="de">Kalibrierschein — Druckaufnehmer nach DKD-R 6-1</dcc:content>
+        <dcc:content lang="en">Calibration Certificate — Pressure Transducer per DKD-R 6-1</dcc:content>
+    </dcc:reportTitle>
+    <dcc:administrativeData>
+        <dcc:dccSoftware>
+            <dcc:software>
+                <dcc:name><dcc:content>Vanaheimr DCC.NET</dcc:content></dcc:name>
+                <dcc:release>1.0.0</dcc:release>
+                <dcc:type>library</dcc:type>
+            </dcc:software>
+        </dcc:dccSoftware>
+        <dcc:coreData>
+            <dcc:countryCodeISO3166_1>DE</dcc:countryCodeISO3166_1>
+            <dcc:usedLangCodeISO639_1>de</dcc:usedLangCodeISO639_1>
+            <dcc:usedLangCodeISO639_1>en</dcc:usedLangCodeISO639_1>
+            <dcc:mandatoryLangCodeISO639_1>de</dcc:mandatoryLangCodeISO639_1>
+            <dcc:uniqueIdentifier>PTB-PRESS-2026-3309</dcc:uniqueIdentifier>
+            <dcc:beginPerformanceDate>2026-09-14</dcc:beginPerformanceDate>
+            <dcc:endPerformanceDate>2026-09-14</dcc:endPerformanceDate>
+            <dcc:performanceLocation>laboratory</dcc:performanceLocation>
+            <dcc:issueDate>2026-09-15</dcc:issueDate>
+        </dcc:coreData>
+        <dcc:items>
+            <dcc:item id="item_pressure_sensor">
+                <dcc:name>
+                    <dcc:content lang="de">Präzisions-Relativdruckaufnehmer 10 MPa</dcc:content>
+                    <dcc:content lang="en">Precision Gauge Pressure Transducer 10 MPa</dcc:content>
+                </dcc:name>
+                <dcc:manufacturer>
+                    <dcc:name><dcc:content>WIKA Alexander Wiegand SE &amp; Co. KG</dcc:content></dcc:name>
+                </dcc:manufacturer>
+                <dcc:model>CPT6020-10MPa</dcc:model>
+                <dcc:identifications>
+                    <dcc:identification>
+                        <dcc:issuer>manufacturer</dcc:issuer>
+                        <dcc:value>CPT-2026-44109</dcc:value>
+                    </dcc:identification>
+                </dcc:identifications>
+            </dcc:item>
+        </dcc:items>
+        <dcc:calibrationLaboratory>
+            <dcc:calibrationLaboratoryCode>PTB-3.32</dcc:calibrationLaboratoryCode>
+            <dcc:contact>
+                <dcc:name><dcc:content>PTB Working Group 3.32 Pressure</dcc:content></dcc:name>
+                <dcc:location>
+                    <dcc:street>Bundesallee</dcc:street>
+                    <dcc:streetNo>100</dcc:streetNo>
+                    <dcc:postCode>38116</dcc:postCode>
+                    <dcc:city>Braunschweig</dcc:city>
+                    <dcc:countryCode>DE</dcc:countryCode>
+                </dcc:location>
+            </dcc:contact>
+        </dcc:calibrationLaboratory>
+        <dcc:respPersons>
+            <dcc:respPerson>
+                <dcc:person>
+                    <dcc:name><dcc:content>Dr. Markus Pascal</dcc:content></dcc:name>
+                </dcc:person>
+                <dcc:role>Pressure Metrology Lead</dcc:role>
+                <dcc:mainSigner>true</dcc:mainSigner>
+            </dcc:respPerson>
+        </dcc:respPersons>
+        <dcc:customer>
+            <dcc:name><dcc:content>Hydrogen Electrolyzer Systems GmbH</dcc:content></dcc:name>
+            <dcc:location>
+                <dcc:city>Dresden</dcc:city>
+                <dcc:postCode>01069</dcc:postCode>
+                <dcc:countryCode>DE</dcc:countryCode>
+            </dcc:location>
+        </dcc:customer>
+    </dcc:administrativeData>
+    <dcc:measurementResults>
+        <dcc:measurementResult>
+            <dcc:name>
+                <dcc:content lang="en">Gauge Pressure Calibration Sequence A (DKD-R 6-1)</dcc:content>
+            </dcc:name>
+            <dcc:description>
+                <dcc:name><dcc:content lang="en">Piston-Cylinder Reference Setup</dcc:content></dcc:name>
+                <dcc:content lang="de">Direkter Vergleich mit Kolbenmanometer-Normal unter lokaler Fallbeschleunigung.</dcc:content>
+                <dcc:content lang="en">Direct comparison against deadweight piston-cylinder balance using local gravity.</dcc:content>
+                <dcc:file>
+                    <dcc:name><dcc:content lang="en">Raw Cycle Log CSV</dcc:content></dcc:name>
+                    <dcc:fileName>dkd_r6_1_cycle.csv</dcc:fileName>
+                    <dcc:mimeType>text/csv</dcc:mimeType>
+                    <dcc:dataBase64>c3RlcCxwX3JlZl9NUGEscF9kdXRfTVBhCjEsMC41MDAwLDAuNTAwNAoyLDIuMDAwMCwyLjAwMTIKMyw1LjAwMDAsNS4wMDI1CjQsMTAuMDAwMCwxMC4wMDQ4Cg==</dcc:dataBase64>
+                </dcc:file>
+                <dcc:formula>
+                    <dcc:latex>p = \frac{m \cdot g_{\mathrm{loc}}}{A_0 \cdot (1 + \lambda \cdot p)}</dcc:latex>
+                    <si:unit>\mega\pascal</si:unit>
+                </dcc:formula>
+            </dcc:description>
+            <dcc:usedMethods>
+                <dcc:usedMethod>
+                    <dcc:name><dcc:content lang="en">Calibration Sequence A (2 Preload + Rising/Falling Series)</dcc:content></dcc:name>
+                    <dcc:norm>DKD-R 6-1 Edition 03/2014</dcc:norm>
+                    <dcc:usedMethodQuantities>
+                        <dcc:usedMethodQuantity>
+                            <dcc:name><dcc:content lang="en">Local Gravitational Acceleration (Braunschweig Lab)</dcc:content></dcc:name>
+                            <si:constant>
+                                <si:label>g_loc</si:label>
+                                <si:value>9.812615</si:value>
+                                <si:unit>\metre\second\tothe{-2}</si:unit>
+                                <si:valueStandardMU>0.000005</si:valueStandardMU>
+                                <si:distribution>normal</si:distribution>
+                            </si:constant>
+                        </dcc:usedMethodQuantity>
+                        <dcc:usedMethodQuantity>
+                            <dcc:name><dcc:content lang="en">Pressure Distortion Coefficient lambda</dcc:content></dcc:name>
+                            <si:real>
+                                <si:value>0.00000075</si:value>
+                                <si:unit>\mega\pascal\tothe{-1}</si:unit>
+                            </si:real>
+                        </dcc:usedMethodQuantity>
+                    </dcc:usedMethodQuantities>
+                </dcc:usedMethod>
+            </dcc:usedMethods>
+            <dcc:results>
+                <dcc:result>
+                    <dcc:name><dcc:content lang="en">Piston Uncertainty Budget &amp; Zero-Point Hysteresis</dcc:content></dcc:name>
+                    <dcc:data>
+                        <dcc:quantity id="qty_piston_mass">
+                            <dcc:name><dcc:content lang="en">Loaded Floating Mass</dcc:content></dcc:name>
+                            <si:real>
+                                <si:uniqueID>q_m_load</si:uniqueID>
+                                <si:value>10.19116</si:value>
+                                <si:unit>\kilogram</si:unit>
+                                <si:measurementUncertaintyUnivariate>
+                                    <si:standardMU>
+                                        <si:valueStandardMU>0.00008</si:valueStandardMU>
+                                        <si:distribution>normal</si:distribution>
+                                        <si:degreesOfFreedom>50</si:degreesOfFreedom>
+                                        <si:correlations>
+                                            <si:valueCorrelation>-0.15</si:valueCorrelation>
+                                            <si:correlatedQuantityID>q_a_eff</si:correlatedQuantityID>
+                                        </si:correlations>
+                                    </si:standardMU>
+                                </si:measurementUncertaintyUnivariate>
+                            </si:real>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_piston_area">
+                            <dcc:name><dcc:content lang="en">Effective Piston-Cylinder Cross-Sectional Area A_0</dcc:content></dcc:name>
+                            <si:real>
+                                <si:uniqueID>q_a_eff</si:uniqueID>
+                                <si:value>10.00012</si:value>
+                                <si:unit>\milli\metre\tothe{2}</si:unit>
+                                <si:measurementUncertaintyUnivariate>
+                                    <si:standardMU>
+                                        <si:valueStandardMU>0.00015</si:valueStandardMU>
+                                        <si:distribution>normal</si:distribution>
+                                        <si:degreesOfFreedom>60</si:degreesOfFreedom>
+                                    </si:standardMU>
+                                </si:measurementUncertaintyUnivariate>
+                            </si:real>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_ref_10mpa_dep">
+                            <dcc:name><dcc:content lang="en">Generated Reference Pressure at Full Load (Dependency Budget)</dcc:content></dcc:name>
+                            <si:real>
+                                <si:uniqueID>q_p_10mpa</si:uniqueID>
+                                <si:value>10.00000</si:value>
+                                <si:unit>\mega\pascal</si:unit>
+                                <si:measurementUncertaintyUnivariate>
+                                    <si:dependenciesMU>
+                                        <si:valueStandardMU>0.00018</si:valueStandardMU>
+                                        <si:label>MassContribution AreaContribution</si:label>
+                                        <si:inputQuantityID>q_m_load q_a_eff</si:inputQuantityID>
+                                        <si:valueContributionMU>0.00008 0.00015</si:valueContributionMU>
+                                        <si:effectiveDegreesOfFreedom>54</si:effectiveDegreesOfFreedom>
+                                    </si:dependenciesMU>
+                                </si:measurementUncertaintyUnivariate>
+                            </si:real>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_zero_drift">
+                            <dcc:name><dcc:content lang="en">Zero-Point Residual After Unloading (Asymmetric Coverage Interval)</dcc:content></dcc:name>
+                            <si:real>
+                                <si:value>0.00010</si:value>
+                                <si:unit>\mega\pascal</si:unit>
+                                <si:measurementUncertaintyUnivariate>
+                                    <si:coverageIntervalMU>
+                                        <si:valueStandardMU>0.00019</si:valueStandardMU>
+                                        <si:intervalMin>-0.00025</si:intervalMin>
+                                        <si:intervalMax>0.00040</si:intervalMax>
+                                        <si:coverageProbability>0.95</si:coverageProbability>
+                                        <si:distribution>rectangular</si:distribution>
+                                    </si:coverageIntervalMU>
+                                </si:measurementUncertaintyUnivariate>
+                            </si:real>
+                        </dcc:quantity>
+                    </dcc:data>
+                </dcc:result>
+                <dcc:result>
+                    <dcc:name><dcc:content lang="en">Ascending and Descending Hysteresis Series</dcc:content></dcc:name>
+                    <dcc:data>
+                        <dcc:quantity id="qty_p_ref_up" refType="basic_referenceValue">
+                            <dcc:name><dcc:content lang="en">Reference Pressure (Ascending)</dcc:content></dcc:name>
+                            <si:realListXMLList>
+                                <si:valueXMLList>0.5000 2.0000 5.0000 10.0000</si:valueXMLList>
+                                <si:unitXMLList>\mega\pascal</si:unitXMLList>
+                                <si:measurementUncertaintyUnivariateXMLList>
+                                    <si:expandedMUXMLList>
+                                        <si:valueExpandedMUXMLList>0.0002 0.0003 0.0004 0.0006</si:valueExpandedMUXMLList>
+                                        <si:coverageFactorXMLList>2</si:coverageFactorXMLList>
+                                        <si:coverageProbabilityXMLList>0.95</si:coverageProbabilityXMLList>
+                                        <si:distributionXMLList>normal</si:distributionXMLList>
+                                    </si:expandedMUXMLList>
+                                </si:measurementUncertaintyUnivariateXMLList>
+                            </si:realListXMLList>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_p_dut_up" refType="basic_measuredValue">
+                            <dcc:name><dcc:content lang="en">DUT Indicated Pressure (Ascending)</dcc:content></dcc:name>
+                            <si:realListXMLList>
+                                <si:valueXMLList>0.5004 2.0012 5.0025 10.0048</si:valueXMLList>
+                                <si:unitXMLList>\mega\pascal</si:unitXMLList>
+                            </si:realListXMLList>
+                        </dcc:quantity>
+                        <dcc:quantity id="qty_p_dut_down" refType="basic_measuredValue">
+                            <dcc:name><dcc:content lang="en">DUT Indicated Pressure (Descending)</dcc:content></dcc:name>
+                            <si:realListXMLList>
+                                <si:valueXMLList>0.5007 2.0017 5.0031 10.0048</si:valueXMLList>
+                                <si:unitXMLList>\mega\pascal</si:unitXMLList>
+                            </si:realListXMLList>
+                        </dcc:quantity>
+                    </dcc:data>
+                </dcc:result>
+            </dcc:results>
+        </dcc:measurementResult>
+    </dcc:measurementResults>
+</dcc:digitalCalibrationCertificate>
