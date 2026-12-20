@@ -93,36 +93,247 @@ public sealed record DCCPositionCoordinates(
 }
 
 /// <summary>
+/// Discriminator for a single choice entry inside <c>dcc:locationType</c>.
+/// </summary>
+public enum DCCLocationFieldKind : Byte
+{
+    /// <summary><c>&lt;dcc:city&gt;</c></summary>
+    City,
+    /// <summary><c>&lt;dcc:countryCode&gt;</c></summary>
+    CountryCode,
+    /// <summary><c>&lt;dcc:postCode&gt;</c></summary>
+    PostCode,
+    /// <summary><c>&lt;dcc:postOfficeBox&gt;</c></summary>
+    PostOfficeBox,
+    /// <summary><c>&lt;dcc:state&gt;</c></summary>
+    State,
+    /// <summary><c>&lt;dcc:street&gt;</c></summary>
+    Street,
+    /// <summary><c>&lt;dcc:streetNo&gt;</c></summary>
+    StreetNo,
+    /// <summary><c>&lt;dcc:further&gt;</c></summary>
+    Further,
+    /// <summary><c>&lt;dcc:positionCoordinates&gt;</c></summary>
+    PositionCoordinates
+}
+
+/// <summary>
+/// A single ordered choice element inside <see cref="DCCLocation"/> (<c>dcc:locationType</c>).
+/// </summary>
+public sealed record DCCLocationField
+{
+    /// <summary>Gets the element kind.</summary>
+    public DCCLocationFieldKind Kind { get; }
+
+    /// <summary>Gets the string payload for text-based fields (<c>city</c>, <c>postCode</c>, <c>postOfficeBox</c>, <c>state</c>, <c>street</c>, <c>streetNo</c>).</summary>
+    public String? TextValue { get; }
+
+    /// <summary>Gets the ISO 3166-1 country code when <see cref="Kind"/> is <see cref="DCCLocationFieldKind.CountryCode"/>.</summary>
+    public ISO3166CountryCode? CountryCode { get; }
+
+    /// <summary>Gets the rich content payload when <see cref="Kind"/> is <see cref="DCCLocationFieldKind.Further"/>.</summary>
+    public DCCRichContent? Further { get; }
+
+    /// <summary>Gets the geospatial coordinates when <see cref="Kind"/> is <see cref="DCCLocationFieldKind.PositionCoordinates"/>.</summary>
+    public DCCPositionCoordinates? PositionCoordinates { get; }
+
+    private DCCLocationField(DCCLocationFieldKind    kind,
+                             String?                 textValue           = null,
+                             ISO3166CountryCode?     countryCode         = null,
+                             DCCRichContent?         further             = null,
+                             DCCPositionCoordinates? positionCoordinates = null)
+    {
+        Kind                = kind;
+        TextValue           = textValue;
+        CountryCode         = countryCode;
+        Further             = further;
+        PositionCoordinates = positionCoordinates;
+    }
+
+    /// <summary>Creates a <c>&lt;dcc:city&gt;</c> location field.</summary>
+    public static DCCLocationField FromCity(String city)
+        => new(DCCLocationFieldKind.City, textValue: RequireText(city, nameof(city)));
+
+    /// <summary>Creates a <c>&lt;dcc:countryCode&gt;</c> location field.</summary>
+    public static DCCLocationField FromCountryCode(ISO3166CountryCode countryCode)
+        => new(DCCLocationFieldKind.CountryCode, countryCode: countryCode);
+
+    /// <summary>Creates a <c>&lt;dcc:postCode&gt;</c> location field.</summary>
+    public static DCCLocationField FromPostCode(String postCode)
+        => new(DCCLocationFieldKind.PostCode, textValue: RequireText(postCode, nameof(postCode)));
+
+    /// <summary>Creates a <c>&lt;dcc:postOfficeBox&gt;</c> location field.</summary>
+    public static DCCLocationField FromPostOfficeBox(String postOfficeBox)
+        => new(DCCLocationFieldKind.PostOfficeBox, textValue: RequireText(postOfficeBox, nameof(postOfficeBox)));
+
+    /// <summary>Creates a <c>&lt;dcc:state&gt;</c> location field.</summary>
+    public static DCCLocationField FromState(String state)
+        => new(DCCLocationFieldKind.State, textValue: RequireText(state, nameof(state)));
+
+    /// <summary>Creates a <c>&lt;dcc:street&gt;</c> location field.</summary>
+    public static DCCLocationField FromStreet(String street)
+        => new(DCCLocationFieldKind.Street, textValue: RequireText(street, nameof(street)));
+
+    /// <summary>Creates a <c>&lt;dcc:streetNo&gt;</c> location field.</summary>
+    public static DCCLocationField FromStreetNo(String streetNo)
+        => new(DCCLocationFieldKind.StreetNo, textValue: RequireText(streetNo, nameof(streetNo)));
+
+    /// <summary>Creates a <c>&lt;dcc:further&gt;</c> location field.</summary>
+    public static DCCLocationField FromFurther(DCCRichContent further)
+    {
+        ArgumentNullException.ThrowIfNull(further);
+        return new(DCCLocationFieldKind.Further, further: further);
+    }
+
+    /// <summary>Creates a <c>&lt;dcc:positionCoordinates&gt;</c> location field.</summary>
+    public static DCCLocationField FromPositionCoordinates(DCCPositionCoordinates positionCoordinates)
+    {
+        ArgumentNullException.ThrowIfNull(positionCoordinates);
+        return new(DCCLocationFieldKind.PositionCoordinates, positionCoordinates: positionCoordinates);
+    }
+
+    internal XElement ToXml()
+    {
+        var dcc = DCCSchema.Namespace;
+        return Kind switch
+        {
+            DCCLocationFieldKind.City                => new XElement(dcc + "city",          TextValue!),
+            DCCLocationFieldKind.CountryCode         => new XElement(dcc + "countryCode",   CountryCode!.Value.Value),
+            DCCLocationFieldKind.PostCode            => new XElement(dcc + "postCode",      TextValue!),
+            DCCLocationFieldKind.PostOfficeBox       => new XElement(dcc + "postOfficeBox", TextValue!),
+            DCCLocationFieldKind.State               => new XElement(dcc + "state",         TextValue!),
+            DCCLocationFieldKind.Street              => new XElement(dcc + "street",        TextValue!),
+            DCCLocationFieldKind.StreetNo            => new XElement(dcc + "streetNo",      TextValue!),
+            DCCLocationFieldKind.Further             => Further!.ToXml(dcc + "further"),
+            DCCLocationFieldKind.PositionCoordinates => PositionCoordinates!.ToXml(dcc + "positionCoordinates"),
+            _ => throw new InvalidOperationException($"Unsupported location field kind '{Kind}'.")
+        };
+    }
+
+    internal static Boolean TryParse(XElement element, [NotNullWhen(true)] out DCCLocationField? result)
+    {
+        result = null;
+        if (element.Name.Namespace != DCCSchema.Namespace)
+            return false;
+
+        switch (element.Name.LocalName)
+        {
+            case "city":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromCity(element.Value);
+                return true;
+
+            case "countryCode":
+                if (!ISO3166CountryCode.TryParse(element.Value, out var cc)) return false;
+                result = FromCountryCode(cc);
+                return true;
+
+            case "postCode":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromPostCode(element.Value);
+                return true;
+
+            case "postOfficeBox":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromPostOfficeBox(element.Value);
+                return true;
+
+            case "state":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromState(element.Value);
+                return true;
+
+            case "street":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromStreet(element.Value);
+                return true;
+
+            case "streetNo":
+                if (String.IsNullOrWhiteSpace(element.Value)) return false;
+                result = FromStreetNo(element.Value);
+                return true;
+
+            case "further":
+                if (!DCCRichContent.TryParse(element, out var further)) return false;
+                result = FromFurther(further);
+                return true;
+
+            case "positionCoordinates":
+                if (!DCCPositionCoordinates.TryParse(element, out var coords)) return false;
+                result = FromPositionCoordinates(coords);
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    private static String RequireText(String value, String paramName)
+    {
+        if (String.IsNullOrWhiteSpace(value))
+            throw new ArgumentException("Location field value must not be empty.", paramName);
+        return value.Trim();
+    }
+}
+
+/// <summary>
 /// Postal and/or geospatial address (<c>dcc:locationType</c>).
 /// </summary>
 public sealed record DCCLocation
 {
-    /// <summary>Gets an optional city name.</summary>
-    public String? City { get; }
+    /// <summary>Gets the ordered sequence of choice fields as permitted by PTB <c>dcc:locationType</c> (<c>xs:choice maxOccurs="unbounded"</c>).</summary>
+    public IReadOnlyList<DCCLocationField> Fields { get; }
 
-    /// <summary>Gets an optional ISO 3166-1 country code.</summary>
-    public ISO3166CountryCode? CountryCode { get; }
+    /// <summary>Gets the first optional city name.</summary>
+    public String? City
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.City)?.TextValue;
 
-    /// <summary>Gets an optional postal code.</summary>
-    public String? PostCode { get; }
+    /// <summary>Gets the first optional ISO 3166-1 country code.</summary>
+    public ISO3166CountryCode? CountryCode
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.CountryCode)?.CountryCode;
 
-    /// <summary>Gets an optional post office box.</summary>
-    public String? PostOfficeBox { get; }
+    /// <summary>Gets the first optional postal code.</summary>
+    public String? PostCode
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.PostCode)?.TextValue;
 
-    /// <summary>Gets an optional state / region.</summary>
-    public String? State { get; }
+    /// <summary>Gets the first optional post office box.</summary>
+    public String? PostOfficeBox
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.PostOfficeBox)?.TextValue;
 
-    /// <summary>Gets an optional street name.</summary>
-    public String? Street { get; }
+    /// <summary>Gets the first optional state / region.</summary>
+    public String? State
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.State)?.TextValue;
 
-    /// <summary>Gets an optional street / house number.</summary>
-    public String? StreetNo { get; }
+    /// <summary>Gets the first optional street name.</summary>
+    public String? Street
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.Street)?.TextValue;
 
-    /// <summary>Gets optional additional address details.</summary>
-    public DCCRichContent? Further { get; }
+    /// <summary>Gets the first optional street / house number.</summary>
+    public String? StreetNo
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.StreetNo)?.TextValue;
 
-    /// <summary>Gets optional geospatial coordinates.</summary>
-    public DCCPositionCoordinates? PositionCoordinates { get; }
+    /// <summary>Gets the first optional additional address details.</summary>
+    public DCCRichContent? Further
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.Further)?.Further;
+
+    /// <summary>Gets the first optional geospatial coordinates.</summary>
+    public DCCPositionCoordinates? PositionCoordinates
+        => Fields.FirstOrDefault(f => f.Kind == DCCLocationFieldKind.PositionCoordinates)?.PositionCoordinates;
+
+    /// <summary>Creates a validated <see cref="DCCLocation"/> from an ordered sequence of choice fields (at least one field must be provided).</summary>
+    public DCCLocation(IEnumerable<DCCLocationField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+
+        var list = fields.ToArray();
+        if (list.Length == 0)
+            throw new ArgumentException("A DCCLocation must specify at least one location element.", nameof(fields));
+
+        if (list.Any(f => f is null))
+            throw new ArgumentException("Location fields must not contain null entries.", nameof(fields));
+
+        Fields = list;
+    }
 
     /// <summary>Creates a validated <see cref="DCCLocation"/> (at least one component must be provided).</summary>
     public DCCLocation(String?                 city                = null,
@@ -135,37 +346,42 @@ public sealed record DCCLocation
                        DCCRichContent?         further             = null,
                        DCCPositionCoordinates? positionCoordinates = null)
     {
-        City                = NullIfWhiteSpace(city);
-        CountryCode         = countryCode;
-        PostCode            = NullIfWhiteSpace(postCode);
-        PostOfficeBox       = NullIfWhiteSpace(postOfficeBox);
-        State               = NullIfWhiteSpace(state);
-        Street              = NullIfWhiteSpace(street);
-        StreetNo            = NullIfWhiteSpace(streetNo);
-        Further             = further;
-        PositionCoordinates = positionCoordinates;
+        var list = new List<DCCLocationField>();
 
-        if (City is null && !CountryCode.HasValue && PostCode is null && PostOfficeBox is null &&
-            State is null && Street is null && StreetNo is null && Further is null && PositionCoordinates is null)
-        {
+        if (NullIfWhiteSpace(street)        is { } s)  list.Add(DCCLocationField.FromStreet(s));
+        if (NullIfWhiteSpace(streetNo)      is { } sn) list.Add(DCCLocationField.FromStreetNo(sn));
+        if (NullIfWhiteSpace(postCode)      is { } pc) list.Add(DCCLocationField.FromPostCode(pc));
+        if (NullIfWhiteSpace(postOfficeBox) is { } pb) list.Add(DCCLocationField.FromPostOfficeBox(pb));
+        if (NullIfWhiteSpace(city)          is { } c)  list.Add(DCCLocationField.FromCity(c));
+        if (NullIfWhiteSpace(state)         is { } st) list.Add(DCCLocationField.FromState(st));
+        if (countryCode.HasValue)                      list.Add(DCCLocationField.FromCountryCode(countryCode.Value));
+        if (further is not null)                       list.Add(DCCLocationField.FromFurther(further));
+        if (positionCoordinates is not null)           list.Add(DCCLocationField.FromPositionCoordinates(positionCoordinates));
+
+        if (list.Count == 0)
             throw new ArgumentException("A DCCLocation must specify at least one location element.");
-        }
+
+        Fields = list.ToArray();
+    }
+
+    /// <inheritdoc />
+    public Boolean Equals(DCCLocation? other)
+        => other is not null && Fields.SequenceEqual(other.Fields);
+
+    /// <inheritdoc />
+    public override Int32 GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var field in Fields)
+            hash.Add(field);
+        return hash.ToHashCode();
     }
 
     internal XElement ToXml(XName elementName)
     {
-        var dcc = DCCSchema.Namespace;
-        var el  = new XElement(elementName);
-
-        if (Street is not null)              el.Add(new XElement(dcc + "street",        Street));
-        if (StreetNo is not null)            el.Add(new XElement(dcc + "streetNo",      StreetNo));
-        if (PostCode is not null)            el.Add(new XElement(dcc + "postCode",      PostCode));
-        if (PostOfficeBox is not null)       el.Add(new XElement(dcc + "postOfficeBox", PostOfficeBox));
-        if (City is not null)                el.Add(new XElement(dcc + "city",          City));
-        if (State is not null)               el.Add(new XElement(dcc + "state",         State));
-        if (CountryCode.HasValue)            el.Add(new XElement(dcc + "countryCode",   CountryCode.Value.Value));
-        if (Further is not null)             el.Add(Further.ToXml(dcc + "further"));
-        if (PositionCoordinates is not null) el.Add(PositionCoordinates.ToXml(dcc + "positionCoordinates"));
+        var el = new XElement(elementName);
+        foreach (var field in Fields)
+            el.Add(field.ToXml());
 
         return el;
     }
@@ -176,42 +392,19 @@ public sealed record DCCLocation
         if (element is null || !element.Elements().Any())
             return false;
 
-        var dcc = DCCSchema.Namespace;
-
-        ISO3166CountryCode? cc = null;
-        if (element.Element(dcc + "countryCode") is { } ccEl)
+        var fields = new List<DCCLocationField>();
+        foreach (var child in element.Elements())
         {
-            if (!ISO3166CountryCode.TryParse(ccEl.Value, out var parsedCc))
+            if (!DCCLocationField.TryParse(child, out var field))
                 return false;
-            cc = parsedCc;
+            fields.Add(field);
         }
 
-        DCCRichContent? further = null;
-        if (element.Element(dcc + "further") is { } fEl && !DCCRichContent.TryParse(fEl, out further))
+        if (fields.Count == 0)
             return false;
 
-        DCCPositionCoordinates? coords = null;
-        if (element.Element(dcc + "positionCoordinates") is { } cEl && !DCCPositionCoordinates.TryParse(cEl, out coords))
-            return false;
-
-        try
-        {
-            result = new DCCLocation(
-                city:                element.Element(dcc + "city")?.Value,
-                countryCode:         cc,
-                postCode:            element.Element(dcc + "postCode")?.Value,
-                postOfficeBox:       element.Element(dcc + "postOfficeBox")?.Value,
-                state:               element.Element(dcc + "state")?.Value,
-                street:              element.Element(dcc + "street")?.Value,
-                streetNo:            element.Element(dcc + "streetNo")?.Value,
-                further:             further,
-                positionCoordinates: coords);
-            return true;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
+        result = new DCCLocation(fields);
+        return true;
     }
 
     private static String? NullIfWhiteSpace(String? value)

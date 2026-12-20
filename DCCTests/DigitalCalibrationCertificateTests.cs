@@ -345,4 +345,41 @@ public sealed class DigitalCalibrationCertificateTests
         var wrongKeyCheck     = DCCXmlSignature.Verify(signedXml, wrongRsa, validateSchema: true);
         Assert.That(wrongKeyCheck.AllValid, Is.False);
     }
+
+    [Test]
+    public void Location_RepeatedChoiceFields_PreservesAllElementsAndOrderAcrossRoundtrip()
+    {
+        var doc = XDocument.Load(MinimalExamplePath);
+        var labLocation = doc.Descendants(DCCSchema.Namespace + "calibrationLaboratory")
+                             .Descendants(DCCSchema.Namespace + "location")
+                             .Single();
+        labLocation.Element(DCCSchema.Namespace + "city")!.Value = "Jena";
+        labLocation.Add(new XElement(DCCSchema.Namespace + "city", "Berlin"));
+        labLocation.Add(new XElement(DCCSchema.Namespace + "postCode", "07743"));
+        labLocation.Add(new XElement(DCCSchema.Namespace + "city", "Köln"));
+
+        var xml      = doc.ToString(SaveOptions.DisableFormatting);
+        var parsed   = DigitalCalibrationCertificate.Parse(xml, validateSchema: true);
+        var location = parsed.AdministrativeData.CalibrationLaboratory.Contact.Location;
+
+        var serialized = parsed.ToXmlString();
+        var reparsed   = DigitalCalibrationCertificate.Parse(serialized, validateSchema: true);
+        var roundtrip  = reparsed.AdministrativeData.CalibrationLaboratory.Contact.Location;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(location.City, Is.EqualTo("Jena"));
+            Assert.That(location.PostCode, Is.EqualTo("07743"));
+            Assert.That(location.Fields, Has.Count.EqualTo(4));
+            Assert.That(location.Fields.Select(f => (f.Kind, f.TextValue)), Is.EqualTo(new[]
+            {
+                (DCCLocationFieldKind.City,     (String?)"Jena"),
+                (DCCLocationFieldKind.City,     (String?)"Berlin"),
+                (DCCLocationFieldKind.PostCode, (String?)"07743"),
+                (DCCLocationFieldKind.City,     (String?)"Köln")
+            }));
+            Assert.That(roundtrip, Is.EqualTo(location));
+            Assert.That(DCCSchema.Validate(XDocument.Parse(serialized)).IsValid, Is.True);
+        }
+    }
 }

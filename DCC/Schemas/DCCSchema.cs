@@ -319,6 +319,7 @@ public static class DCCSchema
             ValidationType  = ValidationType.Schema,
             Schemas         = GetCompiledSchemaSet(),
             ValidationFlags = XmlSchemaValidationFlags.ReportValidationWarnings
+                              | XmlSchemaValidationFlags.ProcessIdentityConstraints
         };
 
         settings.ValidationEventHandler += (_, args) =>

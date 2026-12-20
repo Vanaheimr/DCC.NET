@@ -163,4 +163,29 @@ public sealed class DCCSchemaTests
             Assert.That(result.Errors,  Is.Not.Empty);
         }
     }
+
+    [Test]
+    public async Task Validate_DuplicateXmlIds_IsRejectedByXDocumentAndStreams()
+    {
+        var doc  = XDocument.Load(MinimalExamplePath);
+        var item = doc.Descendants(DCCSchema.Namespace + "item").Single();
+        item.SetAttributeValue("id", "meter");
+        item.AddAfterSelf(new XElement(item));
+
+        var xdocResult = DCCSchema.Validate(doc);
+
+        var bytes = System.Text.Encoding.UTF8.GetBytes(doc.ToString(SaveOptions.DisableFormatting));
+        using var syncStream  = new MemoryStream(bytes);
+        var streamResult      = DCCSchema.Validate(syncStream);
+
+        using var asyncStream = new MemoryStream(bytes);
+        var asyncStreamResult = await DCCSchema.ValidateAsync(asyncStream);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(xdocResult.IsValid,        Is.False);
+            Assert.That(streamResult.IsValid,      Is.False);
+            Assert.That(asyncStreamResult.IsValid, Is.False);
+        }
+    }
 }
