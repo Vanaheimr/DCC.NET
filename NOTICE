@@ -27,6 +27,11 @@ on open-source components under their respective licenses:
    Copyright (c) 2010-2026 GraphDefined GmbH
    Licensed under the Apache License, Version 2.0
 
+ - The Legion of the Bouncy Castle C# Cryptography APIs (BouncyCastle.Cryptography, used only by optional org.GraphDefined.Vanaheimr.DCC.Portable)
+   https://www.bouncycastle.org/csharp/
+   Copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc.
+   Licensed under the MIT License
+
  - NUnit Unit Testing Framework (used by DCCTests)
    https://nunit.org
    Licensed under the MIT License

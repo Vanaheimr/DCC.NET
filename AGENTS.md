@@ -4,7 +4,9 @@ Guidelines and invariants for AI coding agents working in this repository.
 
 ## 1. Project Overview
 
-- **Package / Assembly:** `org.GraphDefined.Vanaheimr.DCC` (`.NET 11.0`, `<Features>$(Features);runtime-async=on</Features>`) — C# / .NET implementation of the **PTB Digital Calibration Certificate (DCC v3.4.0)** and **Digital System of Units (D-SI v2.3.0)** standards.
+- **Packages / Assemblies (`.NET 11.0`, `<Features>$(Features);runtime-async=on</Features>`):**
+  - `org.GraphDefined.Vanaheimr.DCC` (`DCC/`) — Core C# / .NET implementation of the **PTB Digital Calibration Certificate (DCC v3.4.0)** and **Digital System of Units (D-SI v2.3.0)** standards (independent of Bouncy Castle).
+  - `org.GraphDefined.Vanaheimr.DCC.Portable` (`DCC.Portable/`) — Optional portable **RFC 10073 Composite ML-DSA** provider (`DCCCompositeKey`, supporting all 18 composite profiles plus PKCS#8 / encrypted PKCS#8 / PEM / raw key import & export via `BouncyCastle.Cryptography`).
 - **Related Repositories:**
   - [`Vanaheimr/MetrologicalCBOR.NET`](https://github.com/Vanaheimr/MetrologicalCBOR.NET) (`org.GraphDefined.Vanaheimr.MetrologicalCBOR`, IANA CBOR Tag `44252` / `0xACDC`) — sibling runtime dependency (`../MetrologicalCBOR.NET`).
   - [`Vanaheimr/DCC.TS`](https://github.com/Vanaheimr/DCC.TS) (`@vanaheimr/dcc`) — the TypeScript sister implementation.
@@ -23,9 +25,9 @@ Guidelines and invariants for AI coding agents working in this repository.
 3. **Hardened Offline XML & XSD Validation (`DCC/Schemas/`):**
    - Always create `XmlReader` / `XmlDocument` instances with `DtdProcessing = DtdProcessing.Prohibit` and `XmlResolver = null` (zero network or external entity resolution).
    - `DCCSchema` validates 100% offline against the embedded `dcc.xsd` (`v3.4.0-rc.4`), `SI_Format.xsd` (`v2.3.0`), and PTB's DTD-free `xmldsig-core-schema.xsd`.
-4. **Classical, Post-Quantum (PQC) & Hybrid XMLDSig (`DCC/Signatures/`):**
+4. **Classical, Post-Quantum (PQC) & Hybrid XMLDSig (`DCC/Signatures/`, `DCC.Portable/`):**
    - Preserve exact Exclusive-C14N canonical whitespace (`PreserveWhitespace = true`, unformatted UTF-8 output) on signed DCC XML payloads.
-   - Maintain support across Classical (`RSA`, `ECDsa` IEEE P1363 `r||s`), native `.NET 11` PQC (`MLDsa` FIPS 204, `SlhDsa` FIPS 205), Atomic Hybrid (`CompositeMLDsa`), and Dual Parallel Hybrid / Multi-Signature Co-Signing via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`) under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
+   - Maintain support across Classical (`RSA`, `ECDsa` IEEE P1363 `r||s`), native `.NET 11` PQC (`MLDsa` FIPS 204, `SlhDsa` FIPS 205), Atomic Hybrid (`CompositeMLDsa` natively + all 18 RFC 10073 profiles via optional `DCC.Portable` / `DCCCompositeKey` without adding a Bouncy Castle dependency to core `DCC`), and Dual Parallel Hybrid / Multi-Signature Co-Signing via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`) under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
 
 ## 3. Verification Pipeline
 

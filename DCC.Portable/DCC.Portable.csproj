@@ -1,12 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
     <AssemblyName>org.GraphDefined.Vanaheimr.DCC.Portable</AssemblyName>
     <RootNamespace>org.GraphDefined.Vanaheimr.DCC</RootNamespace>
-    <Description>Optional RFC 10073 Composite ML-DSA provider for DCC.NET</Description>
+    <PackageId>org.GraphDefined.Vanaheimr.DCC.Portable</PackageId>
+    <Description>Optional portable RFC 10073 Composite ML-DSA provider (all 18 profiles) for Vanaheimr DCC.NET.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>DCC;PTB;PQC;ML-DSA;Composite-ML-DSA;RFC10073;Hybrid-Signatures;XMLDSig</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../DCC/DCC.csproj" />
     <PackageReference Include="BouncyCastle.Cryptography" />
@@ -14,4 +20,5 @@
     <None Include="../README.md" Pack="true" PackagePath="/" />
     <None Include="../NOTICE" Pack="true" PackagePath="/" />
   </ItemGroup>
+
 </Project>
