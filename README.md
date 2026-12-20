@@ -28,8 +28,9 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
   - `DSIUnit` (verbatim XML preservation + multi-prefix compound unit normalization), `DSIUnitPid` & `DSIQuantityKindPid` (BIPM SIDF & QUDT v3, including `W` / `VA` / `var` disambiguation).
   - Univariate & multivariate GUM uncertainties (`DSIStandardMU`, `DSIExpandedMU`, `DSICoverageIntervalMU`, `DSIDependenciesMU`, `DSICorrelations`, `DSICovarianceMatrix`, `DSIRegionMU`).
   - `DSIReal`, `DSIRealInterval`, `DSIConstant`, `DSIComplex` (Cartesian & Polar), `DSIHybrid` (`MJ ⇄ kWh` consistency checks), `DSIRealList`, `DSIRealListXmlList`, `DSIRealIntervalXmlList`, `DSIComplexList`, `DSIComplexListXmlList`, and recursive `DSIList`.
-- **Deep Marriage with `MetrologicalCBOR.NET` (`DSIMetrologyExtensions` & `DCCCalibrationCurve`):**
+- **Deep Marriage with `MetrologicalCBOR.NET` (`DSIMetrologyExtensions`, `DCCMetrologyProjection` & `DCCCalibrationCurve`):**
   - Direct bidirectional bridges between `DCCQuantity` / `DSI*` and `MetrologicalValue` (CBOR Tag `44252`), strongly-typed SI structs (`Volt`, `Ampere`, `Watt`, `WattHour`, `VoltAmpere`, `VoltAmpereReactive`, `Ohm`, `Hertz`, `Celsius`, `Kelvin`, `Kilogram`, `Meter`), `StdDev<T>`, and automatic `kWh + MJ` `<si:hybrid>` generation.
+  - **`DCCMetrologyProjection`:** Whole-certificate projection to JSON and deterministic RFC 8949 binary CBOR Tag `44252` (`ProjectToMetrology`, `ProjectToJsonString`, `EncodeProjectionToMcbor`, `DCCMetrologyProjection.DecodeFromMcbor`) using schema-aware reading detection — wire-compatible with `@vanaheimr/dcc` (`DCC.TS`).
   - **`DCCCalibrationCurve`:** Piecewise-linear interpolation of systematic error correction and GUM expanded uncertainty across multi-point calibration tables (`<si:realListXMLList>`), plus ISO/IEC 17025 / MessEV (Eichrecht) Maximum Permissible Error (`MPE`) conformity checks.
 - **100% Offline XSD Validation (`DCCSchema`):**
   - Bundles `dcc.xsd` (`v3.4.0-rc.4`), `SI_Format.xsd` (`v2.3.0`), and PTB's DTD-free `xmldsig-core-schema.xsd` as embedded resources (`XmlResolver = null`, `DtdProcessing.Prohibit`).
@@ -88,6 +89,11 @@ var dcc = new DigitalCalibrationCertificate(adminData, results, reportTitle: DCC
 // 100% offline XSD validation against PTB dcc.xsd (v3.4.0) + SI_Format.xsd (v2.3.0)
 DCCValidationResult validation = dcc.Validate();
 Console.WriteLine($"XSD Valid: {validation.IsValid}");
+
+// Compact deterministic CBOR Tag 44252 & JSON projection (wire-compatible with DCC.TS)
+Byte[] mcborBytes = dcc.EncodeProjectionToMcbor();
+String jsonText   = dcc.ProjectToJsonString();
+DCCMetrologyProjection restored = DCCMetrologyProjection.DecodeFromMcbor(mcborBytes);
 ```
 
 ### 2. Multi-Point Calibration Curve Evaluation (`DCCCalibrationCurve`) on Live CBOR Tag `44252` Telemetry

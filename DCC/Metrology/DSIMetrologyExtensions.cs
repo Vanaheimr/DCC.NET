@@ -46,6 +46,60 @@ public static class DSIMetrologyExtensions
         => value.ToDSIReal(label: label, dateTime: dateTime).ToXml();
 
     /// <summary>
+    /// Encodes a D-SI v2.3.0 <see cref="DSIReal"/> directly into deterministic IANA CBOR Tag <c>44252</c> (<c>0xACDC</c>) bytes
+    /// (wire-compatible with <c>encodeDSIRealToMcbor</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public static Byte[] EncodeToMcbor(this DSIReal real,
+                                       Boolean      allowStandardUncertaintyFallback = true)
+    {
+        ArgumentNullException.ThrowIfNull(real);
+        if (!real.TryToMetrologicalValue(out var mv, allowStandardUncertaintyFallback))
+            throw new FormatException($"D-SI real quantity with unit '{real.Unit.Text}' cannot be represented as a standard MetrologicalCBOR value.");
+
+        return mv.ToByteArray();
+    }
+
+    /// <summary>
+    /// Decodes IANA CBOR Tag <c>44252</c> (<c>0xACDC</c>) bytes directly into a PTB D-SI v2.3.0 <see cref="DSIReal"/>
+    /// (wire-compatible with <c>decodeDSIRealFromMcbor</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public static DSIReal DecodeDSIRealFromMcbor(ReadOnlySpan<Byte>  mcborBytes,
+                                                 String?             uniqueId         = null,
+                                                 String?             label            = null,
+                                                 DSIQuantityKindPid? quantityKind     = null,
+                                                 DSIUnitPid?         unitPid          = null,
+                                                 Int32?              significantDigit = null,
+                                                 DateTimeOffset?     dateTime         = null)
+        => MetrologicalValue.Parse(mcborBytes).ToDSIReal(uniqueId, label, quantityKind, unitPid, significantDigit, dateTime);
+
+    /// <summary>
+    /// Formats a D-SI v2.3.0 <see cref="DSIReal"/> into canonical <c>MetrologicalCBOR</c> measurement text
+    /// (e.g. <c>"(230.00 ±0.12) V, k=2"</c>, wire-compatible with <c>formatDSIRealAsMcborText</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public static String FormatAsMcborText(this DSIReal real,
+                                           Boolean      allowStandardUncertaintyFallback = true)
+    {
+        ArgumentNullException.ThrowIfNull(real);
+        if (!real.TryToMetrologicalValue(out var mv, allowStandardUncertaintyFallback))
+            throw new FormatException($"D-SI real quantity with unit '{real.Unit.Text}' cannot be formatted as canonical MetrologicalCBOR text.");
+
+        return mv.ToString();
+    }
+
+    /// <summary>
+    /// Parses a canonical <c>MetrologicalCBOR</c> measurement text string directly into a PTB D-SI v2.3.0 <see cref="DSIReal"/>
+    /// (wire-compatible with <c>parseDSIRealFromMcborText</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public static DSIReal ParseDSIRealFromMcborText(String              text,
+                                                    String?             uniqueId         = null,
+                                                    String?             label            = null,
+                                                    DSIQuantityKindPid? quantityKind     = null,
+                                                    DSIUnitPid?         unitPid          = null,
+                                                    Int32?              significantDigit = null,
+                                                    DateTimeOffset?     dateTime         = null)
+        => MetrologicalValue.Parse(text).ToDSIReal(uniqueId, label, quantityKind, unitPid, significantDigit, dateTime);
+
+    /// <summary>
     /// Attempts to parse a D-SI v2.3.0 <c>&lt;si:real&gt;</c> <see cref="XElement"/> into a <see cref="MetrologicalValue"/>.
     /// </summary>
     public static Boolean TryParseDSIReal(XElement                                realElement,

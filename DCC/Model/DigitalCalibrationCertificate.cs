@@ -142,6 +142,31 @@ public sealed record DigitalCalibrationCertificate
         => DCCSchema.Validate(ToXDocument());
 
     /// <summary>
+    /// Projects all measurement quantities of this certificate into a <see cref="DCCMetrologyProjection"/>
+    /// (wire-compatible with <c>projectCertificateToJson</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public DCCMetrologyProjection ProjectToMetrology(ISO639LanguageCode? language                         = null,
+                                                     Boolean             allowStandardUncertaintyFallback = true)
+        => DCCMetrologyProjection.FromCertificate(this, language, allowStandardUncertaintyFallback);
+
+    /// <summary>
+    /// Projects this certificate into JSON text whose recognized SI readings use canonical <c>MetrologicalCBOR</c> strings.
+    /// </summary>
+    public String ProjectToJsonString(ISO639LanguageCode? language                         = null,
+                                      Boolean             indented                         = false,
+                                      Boolean             allowStandardUncertaintyFallback = true)
+        => ProjectToMetrology(language, allowStandardUncertaintyFallback).ToJsonString(indented);
+
+    /// <summary>
+    /// Encodes this certificate's metrological projection into deterministic RFC 8949 binary mCBOR bytes
+    /// where every recognized SI reading is encoded as IANA CBOR Tag <c>44252</c> (<c>0xACDC</c>)
+    /// (wire-compatible with <c>encodeCertificateProjectionToMcbor</c> in <c>DCC.TS</c>).
+    /// </summary>
+    public Byte[] EncodeProjectionToMcbor(ISO639LanguageCode? language                         = null,
+                                          Boolean             allowStandardUncertaintyFallback = true)
+        => ProjectToMetrology(language, allowStandardUncertaintyFallback).ToMcborBytes();
+
+    /// <summary>
     /// Computes a SHA-256 <see cref="DCCHash"/> reference pointing to this certificate
     /// (for use as <c>previousReport</c> or <c>measuringEquipment.certificate</c> in downstream DCCs).
     /// </summary>
