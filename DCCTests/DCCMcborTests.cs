@@ -772,6 +772,28 @@ public sealed class DCCMcborTests
         var vRsaCert = DCCMcborSignature.Verify(sRsaCert, x509);
         var vRsaEmb  = DCCMcborSignature.Verify(sRsaCert);
 
+        // Spoofed unprotected x5chain (33) certificate with different RSA key MUST fail even when trusted signer cert is supplied
+        using var spoofRsa  = RSA.Create(2048);
+        var spoofReq        = new CertificateRequest("CN=Spoofed Unprotected Cert", spoofRsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var spoofX509 = spoofReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1));
+        var rsaCoseArr      = CBORValue.Parse(sRsaCert, CBORReaderOptions.Canonical).UntaggedValue.AsArray();
+        var rsaSig0         = rsaCoseArr[3].AsArray()[0].AsArray();
+        var spoofedEnv      = CBORValue.Tagged(
+            CBORTag.COSESign,
+            CBORValue.FromArray([
+                rsaCoseArr[0],
+                rsaCoseArr[1],
+                rsaCoseArr[2],
+                CBORValue.FromArray([
+                    CBORValue.FromArray([
+                        rsaSig0[0],
+                        CBORValue.FromMap([new(CBORValue.FromInt64(33), CBORValue.FromBytes(spoofX509.RawData))]),
+                        rsaSig0[2]
+                    ])
+                ])
+            ])).ToByteArray(CBORWriterOptions.Canonical);
+        var vRsaSpoofTrusted = DCCMcborSignature.Verify(spoofedEnv, x509);
+
         using var rsaPssCred = DCCSigningCredential.FromRSA(rsa, HashAlgorithmName.SHA384, RSASignaturePadding.Pss, signatureId: "rsa-pss-384");
         var sRsaPss = DCCMcborSignature.Sign(cert, rsaPssCred);
         var vRsaPss = DCCMcborSignature.Verify(sRsaPss, rsa);
@@ -798,6 +820,8 @@ public sealed class DCCMcborTests
             Assert.That(vRsaCert.Signatures[0].AlgorithmId,         Is.EqualTo("-257"));
             Assert.That(vRsaCert.SignerSubjects,                    Has.Some.Contains("CN=PTB mCBOR RSA Seal"));
             Assert.That(vRsaEmb.AllValid,                           Is.True);
+            Assert.That(vRsaSpoofTrusted.AllValid,                  Is.False);
+            Assert.That(vRsaSpoofTrusted.SignerSubjects,            Is.Empty);
 
             Assert.That(vRsaPss.AllValid,                           Is.True);
             Assert.That(vRsaPss.Signatures[0].AlgorithmId,          Is.EqualTo("-38"));

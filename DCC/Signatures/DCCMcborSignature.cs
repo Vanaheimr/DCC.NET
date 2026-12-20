@@ -786,8 +786,6 @@ public static class DCCMcborSignature
             }
 
             signerSubj = embeddedCert.Subject;
-            if (!String.IsNullOrWhiteSpace(signerSubj))
-                subjects.Add(signerSubj);
         }
 
         using (embeddedCert)
@@ -796,11 +794,42 @@ public static class DCCMcborSignature
             if (resolvedAlg.ExpectedSignatureLength is { } expectedLen && signatureBytes.Length != expectedLen)
             {
                 return new DCCMcborSingleSignatureInfo(
-                    index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, signerSubj,
+                    index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, null,
                     $"Signature #{index} ({resolvedAlg.DisplayId}): invalid signature length {signatureBytes.Length} (expected {expectedLen} bytes).")
                 {
                     KeyIdBytes = kidBytes
                 };
+            }
+
+            Byte[]? spkiBytes = null;
+            if (TryGetTextKey(unprotMap, HeaderLabelSpki, out var spkiVal))
+            {
+                if (spkiVal.Kind != CBORValueKind.ByteString || spkiVal.AsBytes().Length == 0)
+                {
+                    return new DCCMcborSingleSignatureInfo(
+                        index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, null,
+                        $"Signature #{index}: unprotected 'spki' header must be a non-empty CBOR byte string.")
+                    {
+                        KeyIdBytes = kidBytes
+                    };
+                }
+                spkiBytes = spkiVal.AsBytes();
+            }
+
+            Byte[]? certSpki = null;
+            if (embeddedCert is not null)
+            {
+                certSpki = embeddedCert.PublicKey.ExportSubjectPublicKeyInfo();
+                if (spkiBytes is not null && !certSpki.AsSpan().SequenceEqual(spkiBytes))
+                {
+                    return new DCCMcborSingleSignatureInfo(
+                        index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, null,
+                        $"Signature #{index}: embedded 'x5chain' leaf public key does not match embedded 'spki' header.")
+                    {
+                        KeyIdBytes = kidBytes
+                    };
+                }
+                spkiBytes = certSpki;
             }
 
             var sigStructureBytes = EncodeSigStructure(bodyProtectedBytes, signProtectedBytes, externalAadBytes, payloadBytes);
@@ -826,41 +855,32 @@ public static class DCCMcborSignature
                     }
 
                     if (!sigOk)
+                    {
                         keyErr = $"Signature #{index} ({resolvedAlg.DisplayId}): cryptographic signature verification failed against all supplied trusted keys.";
+                    }
+                    else if (certSpki is not null)
+                    {
+                        if (!TryImportSpkiForAlgorithm(certSpki, resolvedAlg, importers, out var certVk, out var certImportErr))
+                        {
+                            sigOk  = false;
+                            keyErr = $"Signature #{index} ({resolvedAlg.DisplayId}): embedded 'x5chain' leaf public key is invalid ({certImportErr}).";
+                        }
+                        else
+                        {
+                            using (certVk)
+                            {
+                                if (!VerifyWithKey(certVk, resolvedAlg, sigStructureBytes, signatureBytes))
+                                {
+                                    sigOk  = false;
+                                    keyErr = $"Signature #{index} ({resolvedAlg.DisplayId}): embedded 'x5chain' leaf certificate public key does not match the verified signing key.";
+                                }
+                            }
+                        }
+                    }
                 }
             }
             else
             {
-                Byte[]? spkiBytes = null;
-                if (TryGetTextKey(unprotMap, HeaderLabelSpki, out var spkiVal))
-                {
-                    if (spkiVal.Kind != CBORValueKind.ByteString)
-                    {
-                        return new DCCMcborSingleSignatureInfo(
-                            index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, signerSubj,
-                            $"Signature #{index}: unprotected 'spki' header must be a CBOR byte string.")
-                        {
-                            KeyIdBytes = kidBytes
-                        };
-                    }
-                    spkiBytes = spkiVal.AsBytes();
-                }
-
-                if (embeddedCert is not null)
-                {
-                    var certSpki = embeddedCert.PublicKey.ExportSubjectPublicKeyInfo();
-                    if (spkiBytes is not null && !certSpki.AsSpan().SequenceEqual(spkiBytes))
-                    {
-                        return new DCCMcborSingleSignatureInfo(
-                            index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, signerSubj,
-                            $"Signature #{index}: embedded 'x5chain' leaf public key does not match embedded 'spki' header.")
-                        {
-                            KeyIdBytes = kidBytes
-                        };
-                    }
-                    spkiBytes = certSpki;
-                }
-
                 if (spkiBytes is null)
                 {
                     keyErr = $"Signature #{index}: no trusted key provided and no embedded 'x5chain' (33) or 'spki' public key was found.";
@@ -880,13 +900,16 @@ public static class DCCMcborSignature
                 }
             }
 
+            if (sigOk && !String.IsNullOrWhiteSpace(signerSubj))
+                subjects.Add(signerSubj);
+
             return new DCCMcborSingleSignatureInfo(
                 index,
                 kidText,
                 resolvedAlg.DisplayId,
                 resolvedAlg.Family,
                 sigOk,
-                signerSubj,
+                sigOk ? signerSubj : null,
                 sigOk ? null : keyErr)
             {
                 KeyIdBytes = kidBytes
