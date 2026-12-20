@@ -107,9 +107,13 @@ public sealed record DSIRealList : IDSIListMember
         foreach (var item in Items)
         {
             var writeLocalUnit = ListUnit is null || item.Unit != ListUnit;
-            var itemToWrite    = ListUnivariateUncertainty is not null && Equals(item.Uncertainty, ListUnivariateUncertainty)
-                                     ? item with { Uncertainty = null }
-                                     : item;
+            var itemToWrite    = item with
+            {
+                QuantityKind     = ListQuantityKind.HasValue          && item.QuantityKind     == ListQuantityKind     ? null : item.QuantityKind,
+                UnitPid          = ListUnitPid.HasValue               && item.UnitPid          == ListUnitPid          ? null : item.UnitPid,
+                SignificantDigit = ListSignificantDigit.HasValue      && item.SignificantDigit == ListSignificantDigit ? null : item.SignificantDigit,
+                Uncertainty      = ListUnivariateUncertainty is not null && Equals(item.Uncertainty, ListUnivariateUncertainty) ? null : item.Uncertainty
+            };
 
             el.Add(itemToWrite.ToXml(includeUnit: writeLocalUnit));
         }
@@ -235,6 +239,9 @@ public sealed record DSIRealListXmlList : IDSIListMember
 
     /// <summary>Gets an optional multivariate coverage region (<c>si:measurementUncertaintyMultivariateXMLList</c>).</summary>
     public DSIRegionMU? MultivariateUncertainty { get; }
+
+    /// <summary>Gets optional multivariate dependency uncertainty entries (<c>si:multiDependenciesMUXMLList</c>).</summary>
+    public IReadOnlyList<DSIDependenciesMU>? MultivariateDependencies { get; init; }
 
     /// <summary>Gets the number of measurement values in this list.</summary>
     public Int32 Count
@@ -417,6 +424,9 @@ public sealed record DSIRealListXmlList : IDSIListMember
 
         if (MultivariateUncertainty is not null)
             el.Add(MultivariateUncertainty.ToXmlListContainerXml("measurementUncertaintyMultivariateXMLList"));
+        else if (MultivariateDependencies is { Count: > 0 })
+            el.Add(new XElement(si + "measurementUncertaintyMultivariateXMLList",
+                new XElement(si + "multiDependenciesMUXMLList", MultivariateDependencies.Select(d => d.ToChoiceElement()))));
 
         return el;
     }
@@ -488,14 +498,23 @@ public sealed record DSIRealListXmlList : IDSIListMember
                 return false;
         }
 
-        DSIRegionMU? multiUnc = null;
+        DSIRegionMU?                      multiUnc  = null;
+        IReadOnlyList<DSIDependenciesMU>? multiDeps = null;
         if (element.Element(si + "measurementUncertaintyMultivariateXMLList") is { } mEl)
         {
-            if (!DSIRegionMU.TryParseXmlListContainer(mEl, out multiUnc))
+            if (mEl.Element(si + "multiDependenciesMUXMLList") is { } mdEl)
+            {
+                if (!TryParseDependenciesList(mdEl, out multiDeps))
+                    return false;
+            }
+            else if (!DSIRegionMU.TryParseXmlListContainer(mEl, out multiUnc))
+            {
                 return false;
+            }
         }
 
-        result = new DSIRealListXmlList(vals, units, uniqueIds, labels, qks, upids, sigDigits, dts, univUncs, multiUnc);
+        result = new DSIRealListXmlList(vals, units, uniqueIds, labels, qks, upids, sigDigits, dts, univUncs, multiUnc)
+                 { MultivariateDependencies = multiDeps };
         return true;
     }
 
@@ -518,6 +537,12 @@ public sealed record DSIRealListXmlList : IDSIListMember
                 if (items.All(x => !String.IsNullOrWhiteSpace(x.Distribution)))
                     exp.Add(new XElement(si + "distributionXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => x.Distribution!)))));
 
+                if (items.All(x => x.DistributionParameter1.HasValue))
+                    exp.Add(new XElement(si + "distrParameter1XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter1!.Value))))));
+
+                if (items.All(x => x.DistributionParameter2.HasValue))
+                    exp.Add(new XElement(si + "distrParameter2XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter2!.Value))))));
+
                 if (items.All(x => x.DegreesOfFreedom.HasValue))
                     exp.Add(new XElement(si + "degreesOfFreedomXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDegreesOfFreedom(x.DegreesOfFreedom!.Value))))));
 
@@ -534,6 +559,12 @@ public sealed record DSIRealListXmlList : IDSIListMember
 
                 if (items.All(x => !String.IsNullOrWhiteSpace(x.Distribution)))
                     std.Add(new XElement(si + "distributionXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => x.Distribution!)))));
+
+                if (items.All(x => x.DistributionParameter1.HasValue))
+                    std.Add(new XElement(si + "distrParameter1XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter1!.Value))))));
+
+                if (items.All(x => x.DistributionParameter2.HasValue))
+                    std.Add(new XElement(si + "distrParameter2XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter2!.Value))))));
 
                 if (items.All(x => x.DegreesOfFreedom.HasValue))
                     std.Add(new XElement(si + "degreesOfFreedomXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDegreesOfFreedom(x.DegreesOfFreedom!.Value))))));
@@ -554,6 +585,12 @@ public sealed record DSIRealListXmlList : IDSIListMember
 
                 if (items.All(x => !String.IsNullOrWhiteSpace(x.Distribution)))
                     ci.Add(new XElement(si + "distributionXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => x.Distribution!)))));
+
+                if (items.All(x => x.DistributionParameter1.HasValue))
+                    ci.Add(new XElement(si + "distrParameter1XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter1!.Value))))));
+
+                if (items.All(x => x.DistributionParameter2.HasValue))
+                    ci.Add(new XElement(si + "distrParameter2XMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.DistributionParameter2!.Value))))));
 
                 if (items.All(x => x.DegreesOfFreedom.HasValue))
                     ci.Add(new XElement(si + "degreesOfFreedomXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDegreesOfFreedom(x.DegreesOfFreedom!.Value))))));
@@ -607,6 +644,12 @@ public sealed record DSIRealListXmlList : IDSIListMember
             }
 
             var distTokens = DSIXmlFormatting.SplitXmlList(exp.Element(si + "distributionXMLList")?.Value);
+            Decimal[]? p1s = null;
+            if (exp.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
+                return false;
+            Decimal[]? p2s = null;
+            if (exp.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
+                return false;
             var dofTokens  = DSIXmlFormatting.SplitXmlList(exp.Element(si + "degreesOfFreedomXMLList")?.Value);
             var dofs       = new Double?[dofTokens.Length];
             for (var i = 0; i < dofTokens.Length; i++)
@@ -620,11 +663,13 @@ public sealed record DSIRealListXmlList : IDSIListMember
             for (var i = 0; i < targetLen; i++)
             {
                 list[i] = new DSIExpandedMU(
-                    ValueExpandedMU:     Pick(uVals, i),
-                    CoverageFactor:      Pick(kVals, i),
-                    CoverageProbability: Pick(probs, i),
-                    Distribution:        distTokens.Length > 0 ? Pick(distTokens, i) : null,
-                    DegreesOfFreedom:    dofs.Length > 0 ? Pick(dofs, i) : null);
+                    ValueExpandedMU:        Pick(uVals, i),
+                    CoverageFactor:         Pick(kVals, i),
+                    CoverageProbability:    Pick(probs, i),
+                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
+                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
+                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
+                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
             }
 
             result = list;
@@ -640,6 +685,12 @@ public sealed record DSIRealListXmlList : IDSIListMember
             }
 
             var distTokens = DSIXmlFormatting.SplitXmlList(std.Element(si + "distributionXMLList")?.Value);
+            Decimal[]? p1s = null;
+            if (std.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
+                return false;
+            Decimal[]? p2s = null;
+            if (std.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
+                return false;
             var dofTokens  = DSIXmlFormatting.SplitXmlList(std.Element(si + "degreesOfFreedomXMLList")?.Value);
             var dofs       = new Double?[dofTokens.Length];
             for (var i = 0; i < dofTokens.Length; i++)
@@ -652,9 +703,11 @@ public sealed record DSIRealListXmlList : IDSIListMember
             for (var i = 0; i < uVals.Length; i++)
             {
                 list[i] = new DSIStandardMU(
-                    ValueStandardMU:  uVals[i],
-                    Distribution:     distTokens.Length > 0 ? Pick(distTokens, i) : null,
-                    DegreesOfFreedom: dofs.Length > 0 ? Pick(dofs, i) : null);
+                    ValueStandardMU:        uVals[i],
+                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
+                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
+                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
+                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
             }
 
             result = list;
@@ -684,15 +737,32 @@ public sealed record DSIRealListXmlList : IDSIListMember
             }
 
             var distTokens = DSIXmlFormatting.SplitXmlList(ci.Element(si + "distributionXMLList")?.Value);
+            Decimal[]? p1s = null;
+            if (ci.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
+                return false;
+            Decimal[]? p2s = null;
+            if (ci.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
+                return false;
+            var dofTokens  = DSIXmlFormatting.SplitXmlList(ci.Element(si + "degreesOfFreedomXMLList")?.Value);
+            var dofs       = new Double?[dofTokens.Length];
+            for (var i = 0; i < dofTokens.Length; i++)
+            {
+                if (!DSIXmlFormatting.TryParseOptionalDof(dofTokens[i], out dofs[i]))
+                    return false;
+            }
+
             var list       = new DSIUnivariateUncertainty[uVals.Length];
             for (var i = 0; i < uVals.Length; i++)
             {
                 list[i] = new DSICoverageIntervalMU(
-                    ValueStandardMU:     uVals[i],
-                    IntervalMin:         mins[i],
-                    IntervalMax:         maxs[i],
-                    CoverageProbability: Pick(probs, i),
-                    Distribution:        distTokens.Length > 0 ? Pick(distTokens, i) : null);
+                    ValueStandardMU:        uVals[i],
+                    IntervalMin:            mins[i],
+                    IntervalMax:            maxs[i],
+                    CoverageProbability:    Pick(probs, i),
+                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
+                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
+                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
+                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
             }
 
             result = list;
@@ -785,6 +855,27 @@ public sealed record DSIRealListXmlList : IDSIListMember
 
     internal static T Pick<T>(IReadOnlyList<T> list, Int32 index)
         => list.Count == 1 ? list[0] : list[index];
+
+    internal static Boolean TryParseDependenciesList(XElement                                                 container,
+                                                     [NotNullWhen(true)] out IReadOnlyList<DSIDependenciesMU>? result)
+    {
+        result = null;
+        var si     = DCCSchema.SINamespace;
+        var depEls = container.Elements(si + "dependenciesMU").ToArray();
+        if (depEls.Length == 0)
+            return false;
+
+        var list = new DSIDependenciesMU[depEls.Length];
+        for (var i = 0; i < depEls.Length; i++)
+        {
+            if (!DSIDependenciesMU.TryParse(depEls[i], out var parsedDep))
+                return false;
+            list[i] = parsedDep;
+        }
+
+        result = list;
+        return true;
+    }
 
     internal static IReadOnlyList<String> CollapseIfUniform(IEnumerable<String> items)
     {
@@ -1021,6 +1112,9 @@ public sealed record DSIComplexList : IDSIListMember
     /// <summary>Gets an optional list-level bivariate uncertainty.</summary>
     public DSIRegionMU? ListBivariateUncertainty { get; }
 
+    /// <summary>Gets optional list-level bivariate dependency uncertainty entries (<c>si:bivariateDependenciesMU</c>).</summary>
+    public IReadOnlyList<DSIDependenciesMU>? ListBivariateDependencies { get; init; }
+
     /// <summary>Gets an optional multivariate uncertainty across the complex vector.</summary>
     public DSIRegionMU? MultivariateUncertainty { get; }
 
@@ -1082,12 +1176,18 @@ public sealed record DSIComplexList : IDSIListMember
 
         if (ListBivariateUncertainty is not null)
             el.Add(ListBivariateUncertainty.ToContainerXml("listMeasurementUncertaintyBivariate"));
+        else if (ListBivariateDependencies is { Count: > 0 })
+            el.Add(new XElement(si + "listMeasurementUncertaintyBivariate",
+                new XElement(si + "bivariateDependenciesMU", ListBivariateDependencies.Select(d => d.ToChoiceElement()))));
 
         foreach (var item in Items)
         {
             var canOmitUnits = ListUnit is not null && item.Unit == ListUnit &&
                                (item.Form == DSIComplexForm.Cartesian || (ListUnitPhase is not null && item.UnitPhase == ListUnitPhase));
-            el.Add(item.ToXml(includeUnits: !canOmitUnits));
+            var sameBiv      = (ListBivariateUncertainty is not null && Equals(item.BivariateUncertainty, ListBivariateUncertainty)) ||
+                               (ListBivariateDependencies is not null && item.BivariateDependencies is not null && item.BivariateDependencies.SequenceEqual(ListBivariateDependencies));
+            var itemToWrite  = sameBiv ? item.WithoutBivariateUncertainty() : item;
+            el.Add(itemToWrite.ToXml(includeUnits: !canOmitUnits));
         }
 
         if (MultivariateUncertainty is not null)
@@ -1120,11 +1220,19 @@ public sealed record DSIComplexList : IDSIListMember
         var listUnit          = !String.IsNullOrWhiteSpace(listUnitText)      ? new DSIUnit(listUnitText)      : null;
         var listUnitPhase     = !String.IsNullOrWhiteSpace(listUnitPhaseText) ? new DSIUnit(listUnitPhaseText) : null;
 
-        DSIRegionMU? listBiv = null;
-        if (element.Element(si + "listMeasurementUncertaintyBivariate") is { } lbEl &&
-            !DSIRegionMU.TryParseContainer(lbEl, out listBiv))
+        DSIRegionMU?                      listBiv     = null;
+        IReadOnlyList<DSIDependenciesMU>? listBivDeps = null;
+        if (element.Element(si + "listMeasurementUncertaintyBivariate") is { } lbEl)
         {
-            return false;
+            if (lbEl.Element(si + "bivariateDependenciesMU") is { } bdEl)
+            {
+                if (!DSIRealListXmlList.TryParseDependenciesList(bdEl, out listBivDeps))
+                    return false;
+            }
+            else if (!DSIRegionMU.TryParseContainer(lbEl, out listBiv))
+            {
+                return false;
+            }
         }
 
         DSIRegionMU? multiUnc = null;
@@ -1141,7 +1249,7 @@ public sealed record DSIComplexList : IDSIListMember
         var items = new List<DSIComplex>(complexEls.Length);
         foreach (var cEl in complexEls)
         {
-            if (!DSIComplex.TryParse(cEl, out var parsedComplex, listUnit, listUnitPhase, listBiv))
+            if (!DSIComplex.TryParse(cEl, out var parsedComplex, listUnit, listUnitPhase, listBiv, listBivDeps))
                 return false;
 
             items.Add(parsedComplex);
@@ -1157,7 +1265,8 @@ public sealed record DSIComplexList : IDSIListMember
             DSIUnitPid.TryReadFrom(element, "listUnitPid"),
             DSIUnitPid.TryReadFrom(element, "listUnitPhPid"),
             listBiv,
-            multiUnc);
+            multiUnc)
+            { ListBivariateDependencies = listBivDeps };
 
         return true;
     }
@@ -1208,8 +1317,14 @@ public sealed record DSIComplexListXmlList : IDSIListMember
     /// <summary>Gets an optional bivariate coverage region.</summary>
     public DSIRegionMU? BivariateUncertainty { get; }
 
+    /// <summary>Gets optional bivariate dependency uncertainty entries (<c>si:bivariateDependenciesMUXMLList</c>).</summary>
+    public IReadOnlyList<DSIDependenciesMU>? BivariateDependencies { get; init; }
+
     /// <summary>Gets an optional multivariate coverage region.</summary>
     public DSIRegionMU? MultivariateUncertainty { get; }
+
+    /// <summary>Gets optional multivariate dependency uncertainty entries (<c>si:multiDependenciesMUXMLList</c>).</summary>
+    public IReadOnlyList<DSIDependenciesMU>? MultivariateDependencies { get; init; }
 
     private DSIComplexListXmlList(DSIComplexForm                   form,
                                   IReadOnlyList<Decimal>           firstComponents,
@@ -1398,9 +1513,15 @@ public sealed record DSIComplexListXmlList : IDSIListMember
 
         if (BivariateUncertainty is not null)
             el.Add(BivariateUncertainty.ToXmlListContainerXml("measurementUncertaintyBivariateXMLList"));
+        else if (BivariateDependencies is { Count: > 0 })
+            el.Add(new XElement(si + "measurementUncertaintyBivariateXMLList",
+                new XElement(si + "bivariateDependenciesMUXMLList", BivariateDependencies.Select(d => d.ToChoiceElement()))));
 
         if (MultivariateUncertainty is not null)
             el.Add(MultivariateUncertainty.ToXmlListContainerXml("measurementUncertaintyMultivariateXMLList"));
+        else if (MultivariateDependencies is { Count: > 0 })
+            el.Add(new XElement(si + "measurementUncertaintyMultivariateXMLList",
+                new XElement(si + "multiDependenciesMUXMLList", MultivariateDependencies.Select(d => d.ToChoiceElement()))));
 
         return el;
     }
@@ -1418,18 +1539,34 @@ public sealed record DSIComplexListXmlList : IDSIListMember
         if (unitTokens.Length == 0)
             return false;
 
-        DSIRegionMU? biv = null;
-        if (element.Element(si + "measurementUncertaintyBivariateXMLList") is { } bEl &&
-            !DSIRegionMU.TryParseXmlListContainer(bEl, out biv))
+        DSIRegionMU?                      biv     = null;
+        IReadOnlyList<DSIDependenciesMU>? bivDeps = null;
+        if (element.Element(si + "measurementUncertaintyBivariateXMLList") is { } bEl)
         {
-            return false;
+            if (bEl.Element(si + "bivariateDependenciesMUXMLList") is { } bdEl)
+            {
+                if (!DSIRealListXmlList.TryParseDependenciesList(bdEl, out bivDeps))
+                    return false;
+            }
+            else if (!DSIRegionMU.TryParseXmlListContainer(bEl, out biv))
+            {
+                return false;
+            }
         }
 
-        DSIRegionMU? multi = null;
-        if (element.Element(si + "measurementUncertaintyMultivariateXMLList") is { } mEl &&
-            !DSIRegionMU.TryParseXmlListContainer(mEl, out multi))
+        DSIRegionMU?                      multi     = null;
+        IReadOnlyList<DSIDependenciesMU>? multiDeps = null;
+        if (element.Element(si + "measurementUncertaintyMultivariateXMLList") is { } mEl)
         {
-            return false;
+            if (mEl.Element(si + "multiDependenciesMUXMLList") is { } mdEl)
+            {
+                if (!DSIRealListXmlList.TryParseDependenciesList(mdEl, out multiDeps))
+                    return false;
+            }
+            else if (!DSIRegionMU.TryParseXmlListContainer(mEl, out multi))
+            {
+                return false;
+            }
         }
 
         if (element.Element(si + "valueRealXMLList") is { } rEl && element.Element(si + "valueImagXMLList") is { } iEl)
@@ -1458,7 +1595,8 @@ public sealed record DSIComplexListXmlList : IDSIListMember
             if (labels is not null && labels.Length != rVals.Length)
                 return false;
 
-            result = FromCartesian(rVals, iVals, unitTokens.Select(u => new DSIUnit(u)), labels, qks, upids, dts, biv, multi);
+            result = FromCartesian(rVals, iVals, unitTokens.Select(u => new DSIUnit(u)), labels, qks, upids, dts, biv, multi)
+                     with { BivariateDependencies = bivDeps, MultivariateDependencies = multiDeps };
             return true;
         }
 
@@ -1502,7 +1640,7 @@ public sealed record DSIComplexListXmlList : IDSIListMember
                 phPids,
                 dts,
                 biv,
-                multi);
+                multi) with { BivariateDependencies = bivDeps, MultivariateDependencies = multiDeps };
             return true;
         }
 

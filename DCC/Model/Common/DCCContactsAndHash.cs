@@ -740,9 +740,10 @@ public sealed record DCCInformationSource(
 /// </summary>
 public sealed record DCCMeasurandSpecification(
     DCCText                                    Name,
-    DCCRichContent?                            Description        = null,
-    IReadOnlyList<DCCInformationSource>?       InformationSources = null,
-    DCCReferenceAttributes?                    References         = null)
+    DCCRichContent?                            Description                  = null,
+    IReadOnlyList<DCCInformationSource>?       InformationSources           = null,
+    DCCReferenceAttributes?                    References                   = null,
+    DCCReferenceAttributes?                    InformationSourcesReferences = null)
 {
     internal XElement ToXml(XName elementName)
     {
@@ -753,7 +754,11 @@ public sealed record DCCMeasurandSpecification(
             el.Add(Description.ToXml(dcc + "description"));
 
         if (InformationSources is { Count: > 0 })
-            el.Add(new XElement(dcc + "informationSources", InformationSources.Select(s => s.ToXml(dcc + "informationSource"))));
+        {
+            var srcListEl = new XElement(dcc + "informationSources", InformationSources.Select(s => s.ToXml(dcc + "informationSource")));
+            InformationSourcesReferences?.WriteTo(srcListEl);
+            el.Add(srcListEl);
+        }
 
         References?.WriteTo(el);
         return el;
@@ -773,7 +778,8 @@ public sealed record DCCMeasurandSpecification(
         if (element.Element(dcc + "description") is { } dEl && !DCCRichContent.TryParse(dEl, out desc))
             return false;
 
-        List<DCCInformationSource>? sources = null;
+        List<DCCInformationSource>? sources     = null;
+        DCCReferenceAttributes?     sourcesRefs = null;
         if (element.Element(dcc + "informationSources") is { } sListEl)
         {
             sources = [];
@@ -785,9 +791,11 @@ public sealed record DCCMeasurandSpecification(
             }
             if (sources.Count == 0)
                 return false;
+
+            sourcesRefs = DCCReferenceAttributes.ReadFrom(sListEl);
         }
 
-        result = new DCCMeasurandSpecification(name, desc, sources, DCCReferenceAttributes.ReadFrom(element));
+        result = new DCCMeasurandSpecification(name, desc, sources, DCCReferenceAttributes.ReadFrom(element), sourcesRefs);
         return true;
     }
 }
@@ -797,10 +805,12 @@ public sealed record DCCMeasurandSpecification(
 /// </summary>
 public sealed record DCCMeasurand(
     DCCText                                        Name,
-    DCCRichContent?                                Description             = null,
-    IReadOnlyList<DCCInformationSource>?           InformationSources      = null,
-    IReadOnlyList<DCCMeasurandSpecification>?      MeasurandSpecifications = null,
-    DCCReferenceAttributes?                        References              = null)
+    DCCRichContent?                                Description                       = null,
+    IReadOnlyList<DCCInformationSource>?           InformationSources                = null,
+    IReadOnlyList<DCCMeasurandSpecification>?      MeasurandSpecifications           = null,
+    DCCReferenceAttributes?                        References                        = null,
+    DCCReferenceAttributes?                        InformationSourcesReferences      = null,
+    DCCReferenceAttributes?                        MeasurandSpecificationsReferences = null)
 {
     internal XElement ToXml(XName elementName)
     {
@@ -811,10 +821,18 @@ public sealed record DCCMeasurand(
             el.Add(Description.ToXml(dcc + "description"));
 
         if (InformationSources is { Count: > 0 })
-            el.Add(new XElement(dcc + "informationSources", InformationSources.Select(s => s.ToXml(dcc + "informationSource"))));
+        {
+            var srcListEl = new XElement(dcc + "informationSources", InformationSources.Select(s => s.ToXml(dcc + "informationSource")));
+            InformationSourcesReferences?.WriteTo(srcListEl);
+            el.Add(srcListEl);
+        }
 
         if (MeasurandSpecifications is { Count: > 0 })
-            el.Add(new XElement(dcc + "measurandSpecifications", MeasurandSpecifications.Select(s => s.ToXml(dcc + "measurandSpecification"))));
+        {
+            var msListEl = new XElement(dcc + "measurandSpecifications", MeasurandSpecifications.Select(s => s.ToXml(dcc + "measurandSpecification")));
+            MeasurandSpecificationsReferences?.WriteTo(msListEl);
+            el.Add(msListEl);
+        }
 
         References?.WriteTo(el);
         return el;
@@ -834,7 +852,8 @@ public sealed record DCCMeasurand(
         if (element.Element(dcc + "description") is { } dEl && !DCCRichContent.TryParse(dEl, out desc))
             return false;
 
-        List<DCCInformationSource>? sources = null;
+        List<DCCInformationSource>? sources     = null;
+        DCCReferenceAttributes?     sourcesRefs = null;
         if (element.Element(dcc + "informationSources") is { } sListEl)
         {
             sources = [];
@@ -846,9 +865,12 @@ public sealed record DCCMeasurand(
             }
             if (sources.Count == 0)
                 return false;
+
+            sourcesRefs = DCCReferenceAttributes.ReadFrom(sListEl);
         }
 
-        List<DCCMeasurandSpecification>? specs = null;
+        List<DCCMeasurandSpecification>? specs     = null;
+        DCCReferenceAttributes?          specsRefs = null;
         if (element.Element(dcc + "measurandSpecifications") is { } msListEl)
         {
             specs = [];
@@ -860,9 +882,11 @@ public sealed record DCCMeasurand(
             }
             if (specs.Count == 0)
                 return false;
+
+            specsRefs = DCCReferenceAttributes.ReadFrom(msListEl);
         }
 
-        result = new DCCMeasurand(name, desc, sources, specs, DCCReferenceAttributes.ReadFrom(element));
+        result = new DCCMeasurand(name, desc, sources, specs, DCCReferenceAttributes.ReadFrom(element), sourcesRefs, specsRefs);
         return true;
     }
 }

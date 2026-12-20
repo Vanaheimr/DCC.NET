@@ -19,6 +19,11 @@ public enum CompositeSignatureProvider
 /// <summary>Creates composite keys for the existing DCC signing and verification APIs.</summary>
 public static partial class DCCCompositeKey
 {
+    static DCCCompositeKey()
+    {
+        EmbeddedKeyProviders.EnsureRegistered();
+    }
+
     /// <summary>Resolves provider availability before any key operation. Operation failures are never retried.</summary>
     public static CompositeSignatureProvider ResolveProvider(CompositeMLDsaAlgorithm algorithm,
                                                               CompositeSignatureProvider provider = CompositeSignatureProvider.Auto)
@@ -86,4 +91,17 @@ public static partial class DCCCompositeKey
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
                                       EmbeddedKeyProviders.Create(composite: provider));
+
+    /// <summary>
+    /// Checks <c>mCBOR-DCC</c> (<c>COSE_Sign</c>, Tag <c>98</c>) integrity using embedded <c>"spki"</c> / <c>x5chain</c> keys,
+    /// selecting the provider for RFC 10073 composite public keys (plus portable <c>SLH-DSA</c> and <c>Ed25519</c>/<c>Ed448</c>).
+    /// Embedded keys do not establish signer identity. Use <see cref="DCCMcborSignature.Verify(ReadOnlySpan{Byte}, CompositeMLDsa, DCCSignaturePolicy, ReadOnlySpan{Byte})"/> with a trusted key for authentication.
+    /// </summary>
+    public static DCCMcborSignatureVerificationResult VerifyEmbeddedMcbor(
+        ReadOnlySpan<Byte>         signedMcborBytes,
+        CompositeSignatureProvider provider    = CompositeSignatureProvider.Auto,
+        DCCSignaturePolicy         policy      = DCCSignaturePolicy.RequireAllPresentValid,
+        ReadOnlySpan<Byte>         externalAad = default)
+        => DCCMcborSignature.VerifyCore(signedMcborBytes, null, policy, externalAad,
+                                        EmbeddedKeyProviders.CreateMcbor(composite: provider));
 }

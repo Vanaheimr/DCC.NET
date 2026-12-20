@@ -22,6 +22,11 @@ public enum SlhDsaSignatureProvider
 /// <summary>Creates SLH-DSA keys for the standard DCC signing and verification APIs.</summary>
 public static partial class DCCSlhDsaKey
 {
+    static DCCSlhDsaKey()
+    {
+        EmbeddedKeyProviders.EnsureRegistered();
+    }
+
     // Keep pure SLH-DSA and HashSLH-DSA key identifiers separate.
     private sealed record Profile(Alg Algorithm, SlhDsaParameters Parameters, String Oid);
 
@@ -129,4 +134,16 @@ public static partial class DCCSlhDsaKey
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
                                       EmbeddedKeyProviders.Create(slh: provider));
+
+    /// <summary>
+    /// Checks <c>mCBOR-DCC</c> (<c>COSE_Sign</c>, Tag <c>98</c>) integrity with embedded DER public keys.
+    /// Use <see cref="DCCMcborSignature.Verify(ReadOnlySpan{Byte}, SlhDsa, DCCSignaturePolicy, ReadOnlySpan{Byte})"/> with a trusted key to authenticate the signer.
+    /// </summary>
+    public static DCCMcborSignatureVerificationResult VerifyEmbeddedMcbor(
+        ReadOnlySpan<Byte>      signedMcborBytes,
+        SlhDsaSignatureProvider provider    = SlhDsaSignatureProvider.Auto,
+        DCCSignaturePolicy      policy      = DCCSignaturePolicy.RequireAllPresentValid,
+        ReadOnlySpan<Byte>      externalAad = default)
+        => DCCMcborSignature.VerifyCore(signedMcborBytes, null, policy, externalAad,
+                                        EmbeddedKeyProviders.CreateMcbor(slh: provider));
 }

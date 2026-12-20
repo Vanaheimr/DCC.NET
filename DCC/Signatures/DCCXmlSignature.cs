@@ -122,18 +122,24 @@ public sealed class DCCSigningCredential : IDisposable
 {
     private readonly Boolean ownsKey;
 
-    internal RSA?              RsaKey       { get; }
-    internal ECDsa?            EcdsaKey     { get; }
-    internal MLDsa?            MLDsaKey     { get; }
-    internal SlhDsa?           SlhDsaKey    { get; }
-    internal DCCPreHashKey?    PreHashKey { get; private init; }
-    internal CompositeMLDsa?   CompositeKey { get; }
+    internal RSA?                 RsaKey           { get; }
+    internal HashAlgorithmName    RsaHashAlgorithm { get; private init; } = HashAlgorithmName.SHA256;
+    internal RSASignaturePadding  RsaPadding       { get; private init; } = RSASignaturePadding.Pkcs1;
+    internal ECDsa?               EcdsaKey         { get; }
+    internal DCCEdDsaKey?         EdDsaKey         { get; private init; }
+    internal MLDsa?               MLDsaKey         { get; }
+    internal SlhDsa?              SlhDsaKey        { get; }
+    internal DCCPreHashKey?       PreHashKey       { get; private init; }
+    internal CompositeMLDsa?      CompositeKey     { get; }
 
     /// <summary>Gets the optional X.509 certificate associated with this credential.</summary>
     public X509Certificate2? Certificate { get; }
 
-    /// <summary>Gets the optional XML <c>Id</c> attribute to assign to <c>&lt;ds:Signature&gt;</c>.</summary>
+    /// <summary>Gets the optional XML <c>Id</c> attribute to assign to <c>&lt;ds:Signature&gt;</c> (or UTF-8 COSE <c>kid</c> when <see cref="KeyId"/> is unset).</summary>
     public String? SignatureId { get; }
+
+    /// <summary>Gets an optional raw binary COSE <c>kid</c> (protected header label <c>4</c>) for <see cref="DCCMcborSignature"/>.</summary>
+    public Byte[]? KeyId { get; init; }
 
     private DCCSigningCredential(RSA?              rsa,
                                  ECDsa?            ecdsa,
@@ -154,11 +160,41 @@ public sealed class DCCSigningCredential : IDisposable
         this.ownsKey = ownsKey;
     }
 
-    /// <summary>Creates a signing credential from an <see cref="RSA"/> private key.</summary>
+    /// <summary>Creates a signing credential from an <see cref="RSA"/> private key (defaults to <c>SHA-256</c> + PKCS#1 v1.5).</summary>
     public static DCCSigningCredential FromRSA(RSA key, X509Certificate2? certificate = null, String? signatureId = null)
     {
         ArgumentNullException.ThrowIfNull(key);
         return new(key, null, null, null, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>
+    /// Creates a signing credential from an <see cref="RSA"/> private key with explicit hash algorithm (<c>SHA256/384/512</c>)
+    /// and padding (<see cref="RSASignaturePadding.Pkcs1"/> for COSE <c>-257..-259</c> / XMLDSig, or <see cref="RSASignaturePadding.Pss"/> for COSE <c>-37..-39</c>).
+    /// </summary>
+    public static DCCSigningCredential FromRSA(RSA                 key,
+                                               HashAlgorithmName   hashAlgorithm,
+                                               RSASignaturePadding padding,
+                                               X509Certificate2?   certificate = null,
+                                               String?             signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(padding);
+
+        if (hashAlgorithm != HashAlgorithmName.SHA256 &&
+            hashAlgorithm != HashAlgorithmName.SHA384 &&
+            hashAlgorithm != HashAlgorithmName.SHA512)
+        {
+            throw new ArgumentException($"Unsupported RSA hash algorithm '{hashAlgorithm.Name}'. Expected SHA256, SHA384, or SHA512.", nameof(hashAlgorithm));
+        }
+
+        if (padding != RSASignaturePadding.Pkcs1 && padding != RSASignaturePadding.Pss)
+            throw new ArgumentException($"Unsupported RSA signature padding '{padding}'. Expected Pkcs1 or Pss.", nameof(padding));
+
+        return new(key, null, null, null, null, certificate, signatureId, ownsKey: false)
+        {
+            RsaHashAlgorithm = hashAlgorithm,
+            RsaPadding       = padding
+        };
     }
 
     /// <summary>Creates a signing credential from an <see cref="ECDsa"/> private key (NIST or BSI Brainpool curves).</summary>
@@ -166,6 +202,16 @@ public sealed class DCCSigningCredential : IDisposable
     {
         ArgumentNullException.ThrowIfNull(key);
         return new(null, key, null, null, null, certificate, signatureId, ownsKey: false);
+    }
+
+    /// <summary>Creates an EdDSA (<c>Ed25519</c> / <c>Ed448</c>, COSE <c>alg = -8</c>) signing credential for <see cref="DCCMcborSignature"/>.</summary>
+    public static DCCSigningCredential FromEdDsa(DCCEdDsaKey key, X509Certificate2? certificate = null, String? signatureId = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new(null, null, null, null, null, certificate, signatureId, ownsKey: false)
+        {
+            EdDsaKey = key
+        };
     }
 
     /// <summary>Creates a Post-Quantum signing credential from a NIST FIPS 204 <see cref="MLDsa"/> private key (<c>ML-DSA-44/65/87</c>).</summary>
@@ -235,6 +281,7 @@ public sealed class DCCSigningCredential : IDisposable
 
         RsaKey?.Dispose();
         EcdsaKey?.Dispose();
+        EdDsaKey?.Dispose();
         MLDsaKey?.Dispose();
         SlhDsaKey?.Dispose();
         PreHashKey?.Dispose();
@@ -252,9 +299,10 @@ public sealed class DCCVerificationKey : IDisposable
 
     internal RSA?            RsaKey       { get; }
     internal ECDsa?          EcdsaKey     { get; }
+    internal DCCEdDsaKey?    EdDsaKey     { get; private init; }
     internal MLDsa?          MLDsaKey     { get; }
     internal SlhDsa?         SlhDsaKey    { get; }
-    internal DCCPreHashKey?    PreHashKey { get; private init; }
+    internal DCCPreHashKey?  PreHashKey   { get; private init; }
     internal CompositeMLDsa? CompositeKey { get; }
 
     private DCCVerificationKey(RSA? rsa, ECDsa? ecdsa, MLDsa? mldsa, SlhDsa? slhdsa, CompositeMLDsa? composite, Boolean ownsKey)
@@ -275,6 +323,13 @@ public sealed class DCCVerificationKey : IDisposable
 
     /// <summary>Wraps a trusted <see cref="ECDsa"/> public key.</summary>
     public static DCCVerificationKey FromECDsa(ECDsa key) => new(null, key ?? throw new ArgumentNullException(nameof(key)), null, null, null, false);
+
+    /// <summary>Wraps a trusted <see cref="DCCEdDsaKey"/> (<c>Ed25519</c> / <c>Ed448</c>) public key.</summary>
+    public static DCCVerificationKey FromEdDsa(DCCEdDsaKey key) => WrapEdDsa(key, ownsKey: false);
+
+    internal static DCCVerificationKey WrapEdDsa(DCCEdDsaKey key, Boolean ownsKey)
+        => new(null, null, null, null, null, ownsKey)
+           { EdDsaKey = key ?? throw new ArgumentNullException(nameof(key)) };
 
     /// <summary>Wraps a trusted <see cref="MLDsa"/> public key.</summary>
     public static DCCVerificationKey FromMLDsa(MLDsa key) => new(null, null, key ?? throw new ArgumentNullException(nameof(key)), null, null, false);
@@ -328,6 +383,7 @@ public sealed class DCCVerificationKey : IDisposable
 
         RsaKey?.Dispose();
         EcdsaKey?.Dispose();
+        EdDsaKey?.Dispose();
         MLDsaKey?.Dispose();
         SlhDsaKey?.Dispose();
         PreHashKey?.Dispose();
@@ -1206,7 +1262,17 @@ public static class DCCXmlSignature
     private static (String SigAlgUri, String DigestAlgUri) ResolveSigningAlgorithms(DCCSigningCredential credential)
     {
         if (credential.RsaKey is not null)
-            return (DCCSignatureAlgorithms.RsaSha256, Sha256DigestUri);
+        {
+            if (credential.RsaPadding != RSASignaturePadding.Pkcs1)
+                throw new NotSupportedException("RSASSA-PSS credentials are supported for mCBOR COSE_Sign (-37/-38/-39); W3C XMLDSig requires PKCS#1 v1.5.");
+
+            return credential.RsaHashAlgorithm.Name switch
+            {
+                "SHA384" => (DCCSignatureAlgorithms.RsaSha384, Sha384DigestUri),
+                "SHA512" => (DCCSignatureAlgorithms.RsaSha512, Sha512DigestUri),
+                _        => (DCCSignatureAlgorithms.RsaSha256, Sha256DigestUri)
+            };
+        }
 
         if (credential.EcdsaKey is { } ec)
         {
@@ -1417,6 +1483,16 @@ public static class DCCXmlSignature
         }
 
         return false;
+    }
+
+    internal static Byte[] ComputeUnsignedExclusiveC14NBytes(System.Xml.Linq.XDocument document)
+        => ComputeUnsignedExclusiveC14NBytes(document.ToString(System.Xml.Linq.SaveOptions.DisableFormatting));
+
+    internal static Byte[] ComputeUnsignedExclusiveC14NBytes(String xmlText)
+    {
+        var doc = LoadSecureXmlDocument(xmlText);
+        RemoveAllRootSignatures(doc);
+        return CanonicalizeDocumentExclusiveC14N(doc);
     }
 
     private static Byte[] CanonicalizeDocumentExclusiveC14N(XmlDocument doc)

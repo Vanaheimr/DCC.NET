@@ -24,7 +24,7 @@ internal static class DSIXmlFormatting
         if (Double.IsNegativeInfinity(value))
             return "-INF";
 
-        return value.ToString("G17", CultureInfo.InvariantCulture);
+        return value.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -51,7 +51,9 @@ internal static class DSIXmlFormatting
     }
 
     internal static String FormatDateTime(DateTimeOffset value)
-        => value.ToString("O", CultureInfo.InvariantCulture);
+        => value.Offset == TimeSpan.Zero
+               ? value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture)
+               : value.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture);
 
     internal static Boolean TryParseDecimal(String? text, out Decimal value)
     {
@@ -88,7 +90,10 @@ internal static class DSIXmlFormatting
 
         var trimmed = text.Trim();
         if (String.Equals(trimmed, "NaN", StringComparison.OrdinalIgnoreCase))
+        {
+            dof = Double.NaN;
             return true;
+        }
 
         if (String.Equals(trimmed, "INF", StringComparison.OrdinalIgnoreCase))
         {

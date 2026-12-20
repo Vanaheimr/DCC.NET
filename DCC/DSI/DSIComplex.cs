@@ -65,6 +65,9 @@ public sealed record DSIComplex : IDSIQuantity
     /// <summary>Gets an optional bivariate coverage region uncertainty (<c>2 × 2</c> covariance matrix).</summary>
     public DSIRegionMU? BivariateUncertainty { get; }
 
+    /// <summary>Gets optional bivariate dependency uncertainty entries (<c>si:bivariateDependenciesMU</c>).</summary>
+    public IReadOnlyList<DSIDependenciesMU>? BivariateDependencies { get; init; }
+
     private DSIComplex(DSIComplexForm                     form,
                        Decimal                            firstComponent,
                        Decimal                            secondComponent,
@@ -141,6 +144,10 @@ public sealed record DSIComplex : IDSIQuantity
     public XElement ToXml()
         => ToXml(includeUnits: true);
 
+    internal DSIComplex WithoutBivariateUncertainty()
+        => new(Form, FirstComponent, SecondComponent, Unit, UnitPhase, ComponentUniqueIds, Label, QuantityKind, UnitPid, UnitPhasePid, DateTime, null)
+           { BivariateDependencies = null };
+
     internal XElement ToXml(Boolean includeUnits)
     {
         var si = DCCSchema.SINamespace;
@@ -184,6 +191,9 @@ public sealed record DSIComplex : IDSIQuantity
 
         if (BivariateUncertainty is not null)
             el.Add(BivariateUncertainty.ToContainerXml("measurementUncertaintyBivariate"));
+        else if (BivariateDependencies is { Count: > 0 })
+            el.Add(new XElement(si + "measurementUncertaintyBivariate",
+                new XElement(si + "bivariateDependenciesMU", BivariateDependencies.Select(d => d.ToChoiceElement()))));
 
         return el;
     }
@@ -193,7 +203,8 @@ public sealed record DSIComplex : IDSIQuantity
                                    [NotNullWhen(true)] out DSIComplex?   result,
                                    DSIUnit?                               inheritedListUnit      = null,
                                    DSIUnit?                               inheritedListUnitPhase = null,
-                                   DSIRegionMU?                           inheritedBivariateUnc  = null)
+                                   DSIRegionMU?                           inheritedBivariateUnc  = null,
+                                   IReadOnlyList<DSIDependenciesMU>?      inheritedBivariateDeps = null)
     {
         result = null;
         if (element is null || element.Name != XmlName)
@@ -220,13 +231,24 @@ public sealed record DSIComplex : IDSIQuantity
             dt = parsedDt;
         }
 
-        var biv = inheritedBivariateUnc;
+        var biv     = inheritedBivariateUnc;
+        var bivDeps = inheritedBivariateDeps;
         if (element.Element(si + "measurementUncertaintyBivariate") is { } bivEl)
         {
-            if (!DSIRegionMU.TryParseContainer(bivEl, out var parsedBiv))
-                return false;
-
-            biv = parsedBiv;
+            if (bivEl.Element(si + "bivariateDependenciesMU") is { } depContainer)
+            {
+                if (!DSIRealListXmlList.TryParseDependenciesList(depContainer, out var parsedDeps))
+                    return false;
+                biv     = null;
+                bivDeps = parsedDeps;
+            }
+            else
+            {
+                if (!DSIRegionMU.TryParseContainer(bivEl, out var parsedBiv))
+                    return false;
+                biv     = parsedBiv;
+                bivDeps = null;
+            }
         }
 
         var unitText = element.Element(si + "unit")?.Value;
@@ -246,7 +268,7 @@ public sealed record DSIComplex : IDSIQuantity
                 return false;
             }
 
-            result = FromCartesian(vr, vi, unit, label, ids, qk, upid, dt, biv);
+            result = FromCartesian(vr, vi, unit, label, ids, qk, upid, dt, biv) with { BivariateDependencies = bivDeps };
             return true;
         }
 
@@ -263,7 +285,7 @@ public sealed record DSIComplex : IDSIQuantity
             }
 
             var uphPid = DSIUnitPid.TryReadFrom(element, "unitPhPid");
-            result = FromPolar(vm, vp, unit, phaseUnit, label, ids, qk, upid, uphPid, dt, biv);
+            result = FromPolar(vm, vp, unit, phaseUnit, label, ids, qk, upid, uphPid, dt, biv) with { BivariateDependencies = bivDeps };
             return true;
         }
 

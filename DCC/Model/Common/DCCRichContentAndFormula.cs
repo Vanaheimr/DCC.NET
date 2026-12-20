@@ -136,8 +136,98 @@ public sealed record DCCCustomXml(
         if (child is not null && child.Name.Namespace == DCCSchema.Namespace)
             return false;
 
-        result = new DCCCustomXml(child is not null ? new XElement(child) : null, DCCReferenceAttributes.ReadFrom(element));
+        result = new DCCCustomXml(child is not null ? CloneAndHoistForeignNamespaces(child, stripIndentationWhitespace: true) : null, DCCReferenceAttributes.ReadFrom(element));
         return true;
+    }
+
+    internal static XElement CloneAndHoistForeignNamespaces(XElement source)
+        => CloneAndHoistForeignNamespaces(source, stripIndentationWhitespace: false);
+
+    internal static XElement CloneAndHoistForeignNamespaces(XElement source, Boolean stripIndentationWhitespace)
+    {
+        var clone = new XElement(source);
+
+        static void HoistNode(XElement liveNode, XElement cloneNode, Dictionary<String, String> inheritedPrefixes)
+        {
+            var active = new Dictionary<String, String>(inheritedPrefixes, StringComparer.Ordinal);
+            foreach (var attr in cloneNode.Attributes())
+            {
+                if (attr.IsNamespaceDeclaration && !(attr.Name.Namespace == XNamespace.None && attr.Name.LocalName == "xmlns"))
+                    active[attr.Name.LocalName] = attr.Value;
+            }
+
+            if (liveNode.Name.Namespace != XNamespace.None)
+            {
+                var prefix = liveNode.GetPrefixOfNamespace(liveNode.Name.Namespace);
+                if (!String.IsNullOrEmpty(prefix) &&
+                    (!active.TryGetValue(prefix, out var boundUri) || !String.Equals(boundUri, liveNode.Name.NamespaceName, StringComparison.Ordinal)))
+                {
+                    cloneNode.SetAttributeValue(XNamespace.Xmlns + prefix, liveNode.Name.NamespaceName);
+                    active[prefix] = liveNode.Name.NamespaceName;
+                }
+            }
+
+            foreach (var attr in liveNode.Attributes())
+            {
+                if (attr.IsNamespaceDeclaration ||
+                    attr.Name.Namespace == XNamespace.None ||
+                    attr.Name.Namespace == XNamespace.Xml)
+                {
+                    continue;
+                }
+
+                var prefix = liveNode.GetPrefixOfNamespace(attr.Name.Namespace);
+                if (!String.IsNullOrEmpty(prefix) &&
+                    (!active.TryGetValue(prefix, out var boundUri) || !String.Equals(boundUri, attr.Name.NamespaceName, StringComparison.Ordinal)))
+                {
+                    cloneNode.SetAttributeValue(XNamespace.Xmlns + prefix, attr.Name.NamespaceName);
+                    active[prefix] = attr.Name.NamespaceName;
+                }
+            }
+
+            using var liveEnum  = liveNode.Elements().GetEnumerator();
+            using var cloneEnum = cloneNode.Elements().GetEnumerator();
+            while (liveEnum.MoveNext() && cloneEnum.MoveNext())
+                HoistNode(liveEnum.Current, cloneEnum.Current, active);
+        }
+
+        var rootScope = new Dictionary<String, String>(StringComparer.Ordinal)
+        {
+            ["dcc"] = DCCSchema.NamespaceUri,
+            ["si"]  = DCCSchema.SINamespaceUri,
+            ["xml"] = XNamespace.Xml.NamespaceName
+        };
+        HoistNode(source, clone, rootScope);
+
+        if (stripIndentationWhitespace)
+            StripIndentationWhitespace(clone, inheritedPreserve: false);
+
+        return clone;
+    }
+
+    private static void StripIndentationWhitespace(XElement element, Boolean inheritedPreserve)
+    {
+        var xmlSpace = element.Attribute(XNamespace.Xml + "space")?.Value;
+        var preserve = xmlSpace switch
+        {
+            "preserve" => true,
+            "default"  => false,
+            _          => inheritedPreserve
+        };
+
+        if (!preserve && element.Elements().Any())
+        {
+            var hasNonWhitespaceText = element.Nodes().Any(n => n is XText t and not XCData && !String.IsNullOrWhiteSpace(t.Value));
+            if (!hasNonWhitespaceText)
+            {
+                var indentNodes = element.Nodes().Where(n => n is XText t and not XCData && String.IsNullOrWhiteSpace(t.Value)).ToArray();
+                foreach (var n in indentNodes)
+                    n.Remove();
+            }
+        }
+
+        foreach (var child in element.Elements())
+            StripIndentationWhitespace(child, preserve);
     }
 }
 
@@ -463,6 +553,9 @@ public sealed record DCCFormulaVariable
     /// <summary>Gets the discrete/interval domain quantities when specified via <c>&lt;dcc:domain&gt;</c>.</summary>
     public IReadOnlyList<DCCPrimitiveQuantity>? Domain { get; }
 
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:domain&gt;</c> container.</summary>
+    public DCCReferenceAttributes? DomainReferences { get; init; }
+
     /// <summary>Gets optional XML reference attributes.</summary>
     public DCCReferenceAttributes? References { get; }
 
@@ -471,7 +564,8 @@ public sealed record DCCFormulaVariable
                                DCCRefList?                          inputRefs,
                                DSIUnit?                             unit,
                                IReadOnlyList<DCCPrimitiveQuantity>? domain,
-                               DCCReferenceAttributes?              references)
+                               DCCReferenceAttributes?              references,
+                               DCCReferenceAttributes?              domainReferences = null)
     {
         Name                 = name;
         Description          = description;
@@ -479,6 +573,7 @@ public sealed record DCCFormulaVariable
         Unit                 = unit;
         Domain               = domain;
         References           = references;
+        DomainReferences     = domainReferences;
     }
 
     /// <summary>Creates a formula variable typed by a <see cref="DSIUnit"/>.</summary>
@@ -494,13 +589,14 @@ public sealed record DCCFormulaVariable
                                                 DCCText?                          name                 = null,
                                                 DCCRichContent?                   description          = null,
                                                 DCCRefList?                       inputQuantityRefList = null,
-                                                DCCReferenceAttributes?           references           = null)
+                                                DCCReferenceAttributes?           references           = null,
+                                                DCCReferenceAttributes?           domainReferences     = null)
     {
         var arr = domain.ToArray();
         if (arr.Length == 0)
             throw new ArgumentException("Variable domain must contain at least one primitiveQuantity.", nameof(domain));
 
-        return new(name, description, inputQuantityRefList, null, arr, references);
+        return new(name, description, inputQuantityRefList, null, arr, references, domainReferences);
     }
 
     internal XElement ToXml(XName elementName)
@@ -519,9 +615,15 @@ public sealed record DCCFormulaVariable
             el.Add(InputQuantityRefList.ToXml(dcc + "inputQuantityRefList"));
 
         if (Unit is not null)
+        {
             el.Add(new XElement(si + "unit", Unit.Text));
+        }
         else if (Domain is not null)
-            el.Add(new XElement(dcc + "domain", Domain.Select(q => q.ToXml(dcc + "primitiveQuantity"))));
+        {
+            var domEl = new XElement(dcc + "domain", Domain.Select(q => q.ToXml(dcc + "primitiveQuantity")));
+            DomainReferences?.WriteTo(domEl);
+            el.Add(domEl);
+        }
 
         References?.WriteTo(el);
         return el;
@@ -565,7 +667,7 @@ public sealed record DCCFormulaVariable
                 list.Add(pq);
             }
 
-            result = FromDomain(list, name, desc, refs, DCCReferenceAttributes.ReadFrom(element));
+            result = FromDomain(list, name, desc, refs, DCCReferenceAttributes.ReadFrom(element), DCCReferenceAttributes.ReadFrom(domEl));
             return true;
         }
 
@@ -588,6 +690,9 @@ public sealed record DCCFormula
     /// <summary>Gets optional formula parameters (<c>&lt;dcc:parameters&gt;</c>).</summary>
     public IReadOnlyList<DCCPrimitiveQuantity>? Parameters { get; }
 
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:parameters&gt;</c> container.</summary>
+    public DCCReferenceAttributes? ParametersReferences { get; init; }
+
     /// <summary>Gets optional formula variables (<c>&lt;dcc:variables&gt;</c>).</summary>
     public IReadOnlyList<DCCFormulaVariable>? Variables { get; }
 
@@ -596,6 +701,9 @@ public sealed record DCCFormula
 
     /// <summary>Gets an optional result codomain (<c>&lt;dcc:codomain&gt;</c>).</summary>
     public IReadOnlyList<DCCPrimitiveQuantity>? Codomain { get; }
+
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:codomain&gt;</c> container.</summary>
+    public DCCReferenceAttributes? CodomainReferences { get; init; }
 
     /// <summary>Gets optional XML reference attributes.</summary>
     public DCCReferenceAttributes? References { get; }
@@ -606,24 +714,30 @@ public sealed record DCCFormula
                        IReadOnlyList<DCCFormulaVariable>?   variables,
                        DSIUnit?                             codomainUnit,
                        IReadOnlyList<DCCPrimitiveQuantity>? codomain,
-                       DCCReferenceAttributes?              references)
+                       DCCReferenceAttributes?              references,
+                       DCCReferenceAttributes?              parametersReferences = null,
+                       DCCReferenceAttributes?              codomainReferences   = null)
     {
-        Latex        = latex;
-        MathML       = mathMl;
-        Parameters   = parameters;
-        Variables    = variables;
-        CodomainUnit = codomainUnit;
-        Codomain     = codomain;
-        References   = references;
+        Latex                = latex;
+        MathML               = mathMl;
+        Parameters           = parameters;
+        Variables            = variables;
+        CodomainUnit         = codomainUnit;
+        Codomain             = codomain;
+        References           = references;
+        ParametersReferences = parametersReferences;
+        CodomainReferences   = codomainReferences;
     }
 
     /// <summary>Creates a LaTeX-based <see cref="DCCFormula"/>.</summary>
-    public static DCCFormula FromLatex(String                            latex,
-                                       IEnumerable<DCCPrimitiveQuantity>? parameters   = null,
-                                       IEnumerable<DCCFormulaVariable>?   variables    = null,
-                                       DSIUnit?                           codomainUnit = null,
-                                       IEnumerable<DCCPrimitiveQuantity>? codomain     = null,
-                                       DCCReferenceAttributes?            references   = null)
+    public static DCCFormula FromLatex(String                             latex,
+                                       IEnumerable<DCCPrimitiveQuantity>? parameters           = null,
+                                       IEnumerable<DCCFormulaVariable>?   variables            = null,
+                                       DSIUnit?                           codomainUnit         = null,
+                                       IEnumerable<DCCPrimitiveQuantity>? codomain             = null,
+                                       DCCReferenceAttributes?            references           = null,
+                                       DCCReferenceAttributes?            parametersReferences = null,
+                                       DCCReferenceAttributes?            codomainReferences   = null)
     {
         ArgumentNullException.ThrowIfNull(latex);
         return new(
@@ -633,16 +747,20 @@ public sealed record DCCFormula
             variables  is not null ? [.. variables]  : null,
             codomainUnit,
             codomain   is not null ? [.. codomain]   : null,
-            references);
+            references,
+            parametersReferences,
+            codomainReferences);
     }
 
     /// <summary>Creates a MathML-based <see cref="DCCFormula"/>.</summary>
     public static DCCFormula FromMathML(DCCCustomXml                       mathMl,
-                                        IEnumerable<DCCPrimitiveQuantity>? parameters   = null,
-                                        IEnumerable<DCCFormulaVariable>?   variables    = null,
-                                        DSIUnit?                           codomainUnit = null,
-                                        IEnumerable<DCCPrimitiveQuantity>? codomain     = null,
-                                        DCCReferenceAttributes?            references   = null)
+                                        IEnumerable<DCCPrimitiveQuantity>? parameters           = null,
+                                        IEnumerable<DCCFormulaVariable>?   variables            = null,
+                                        DSIUnit?                           codomainUnit         = null,
+                                        IEnumerable<DCCPrimitiveQuantity>? codomain             = null,
+                                        DCCReferenceAttributes?            references           = null,
+                                        DCCReferenceAttributes?            parametersReferences = null,
+                                        DCCReferenceAttributes?            codomainReferences   = null)
     {
         ArgumentNullException.ThrowIfNull(mathMl);
         return new(
@@ -652,7 +770,9 @@ public sealed record DCCFormula
             variables  is not null ? [.. variables]  : null,
             codomainUnit,
             codomain   is not null ? [.. codomain]   : null,
-            references);
+            references,
+            parametersReferences,
+            codomainReferences);
     }
 
     internal XElement ToXml(XName elementName)
@@ -667,15 +787,25 @@ public sealed record DCCFormula
             el.Add(MathML.ToXml(dcc + "mathml"));
 
         if (Parameters is { Count: > 0 })
-            el.Add(new XElement(dcc + "parameters", Parameters.Select(p => p.ToXml(dcc + "parameter"))));
+        {
+            var paramsEl = new XElement(dcc + "parameters", Parameters.Select(p => p.ToXml(dcc + "parameter")));
+            ParametersReferences?.WriteTo(paramsEl);
+            el.Add(paramsEl);
+        }
 
         if (Variables is { Count: > 0 })
             el.Add(new XElement(dcc + "variables", Variables.Select(v => v.ToXml(dcc + "variable"))));
 
         if (CodomainUnit is not null)
+        {
             el.Add(new XElement(si + "unit", CodomainUnit.Text));
+        }
         else if (Codomain is { Count: > 0 })
-            el.Add(new XElement(dcc + "codomain", Codomain.Select(c => c.ToXml(dcc + "primitiveQuantity"))));
+        {
+            var codEl = new XElement(dcc + "codomain", Codomain.Select(c => c.ToXml(dcc + "primitiveQuantity")));
+            CodomainReferences?.WriteTo(codEl);
+            el.Add(codEl);
+        }
 
         References?.WriteTo(el);
         return el;
@@ -698,7 +828,8 @@ public sealed record DCCFormula
                 return false;
         }
 
-        List<DCCPrimitiveQuantity>? parameters = null;
+        List<DCCPrimitiveQuantity>? parameters     = null;
+        DCCReferenceAttributes?     parametersRefs = null;
         if (element.Element(dcc + "parameters") is { } paramsEl)
         {
             parameters = [];
@@ -708,6 +839,10 @@ public sealed record DCCFormula
                     return false;
                 parameters.Add(pq);
             }
+            if (parameters.Count == 0)
+                return false;
+
+            parametersRefs = DCCReferenceAttributes.ReadFrom(paramsEl);
         }
 
         List<DCCFormulaVariable>? variables = null;
@@ -720,13 +855,16 @@ public sealed record DCCFormula
                     return false;
                 variables.Add(fv);
             }
+            if (variables.Count == 0)
+                return false;
         }
 
         DSIUnit? codomainUnit = null;
         if (element.Element(si + "unit") is { } uEl && !String.IsNullOrWhiteSpace(uEl.Value))
             codomainUnit = new DSIUnit(uEl.Value);
 
-        List<DCCPrimitiveQuantity>? codomain = null;
+        List<DCCPrimitiveQuantity>? codomain     = null;
+        DCCReferenceAttributes?     codomainRefs = null;
         if (element.Element(dcc + "codomain") is { } codEl)
         {
             codomain = [];
@@ -736,9 +874,13 @@ public sealed record DCCFormula
                     return false;
                 codomain.Add(pq);
             }
+            if (codomain.Count == 0)
+                return false;
+
+            codomainRefs = DCCReferenceAttributes.ReadFrom(codEl);
         }
 
-        result = new DCCFormula(latex, mathMl, parameters, variables, codomainUnit, codomain, DCCReferenceAttributes.ReadFrom(element));
+        result = new DCCFormula(latex, mathMl, parameters, variables, codomainUnit, codomain, DCCReferenceAttributes.ReadFrom(element), parametersRefs, codomainRefs);
         return true;
     }
 }

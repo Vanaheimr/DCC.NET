@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
@@ -15,12 +16,19 @@ namespace org.GraphDefined.Vanaheimr.DCC;
 /// (<see cref="AdministrativeData"/>, <see cref="MeasurementResults"/>, <see cref="Comment"/>, <see cref="Document"/>),
 /// and optional W3C XML Digital Signatures (<c>&lt;ds:Signature&gt;</c>).
 /// </summary>
-public sealed record DigitalCalibrationCertificate
+public sealed partial record DigitalCalibrationCertificate
 {
     private static readonly XNamespace XsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
 
+    private readonly IReadOnlyList<XElement> signatures = [];
+    private IReadOnlyList<String>? rawXmlSignatures;
+    private Boolean hasNonCanonicalXmlSignatures;
+
     /// <summary>Gets the DCC schema version attribute (<c>3.4.0-rc.4</c> by default).</summary>
     public String SchemaVersion { get; init; }
+
+    /// <summary>Gets the optional <c>xsi:schemaLocation</c> attribute preserved from <c>&lt;dcc:digitalCalibrationCertificate&gt;</c> when present.</summary>
+    public String? SchemaLocation { get; init; }
 
     /// <summary>Gets the optional report title according to ISO/IEC 17025:2017, 7.8.2.1 a) (added in DCC v3.4.0).</summary>
     public DCCText? ReportTitle { get; init; }
@@ -38,16 +46,34 @@ public sealed record DigitalCalibrationCertificate
     public DCCByteData? Document { get; init; }
 
     /// <summary>Gets any raw <c>&lt;ds:Signature&gt;</c> XML elements attached to this certificate.</summary>
-    public IReadOnlyList<XElement> Signatures { get; init; }
+    public IReadOnlyList<XElement> Signatures
+    {
+        get => signatures;
+        init
+        {
+            signatures                   = value is not null ? [.. value.Select(s => new XElement(s))] : [];
+            rawXmlSignatures             = null;
+            hasNonCanonicalXmlSignatures = false;
+        }
+    }
+
+    internal Boolean HasNonCanonicalXmlSignatures
+        => hasNonCanonicalXmlSignatures;
+
+    internal IReadOnlyList<String> GetRawXmlSignatures()
+        => rawXmlSignatures ?? (signatures.Count == 0
+                                    ? []
+                                    : [.. signatures.Select(s => s.ToString(SaveOptions.DisableFormatting))]);
 
     /// <summary>Creates a validated <see cref="DigitalCalibrationCertificate"/>.</summary>
     public DigitalCalibrationCertificate(DCCAdministrativeData     administrativeData,
                                          DCCMeasurementResultList  measurementResults,
-                                         DCCText?                  reportTitle   = null,
-                                         DCCComment?               comment       = null,
-                                         DCCByteData?              document      = null,
-                                         String                    schemaVersion = DCCSchema.SchemaVersion,
-                                         IEnumerable<XElement>?    signatures    = null)
+                                         DCCText?                  reportTitle    = null,
+                                         DCCComment?               comment        = null,
+                                         DCCByteData?              document       = null,
+                                         String                    schemaVersion  = DCCSchema.SchemaVersion,
+                                         IEnumerable<XElement>?    signatures     = null,
+                                         String?                   schemaLocation = null)
     {
         ArgumentNullException.ThrowIfNull(administrativeData);
         ArgumentNullException.ThrowIfNull(measurementResults);
@@ -58,7 +84,14 @@ public sealed record DigitalCalibrationCertificate
         Comment            = comment;
         Document           = document;
         SchemaVersion      = DCCEnumFormatting.RequireNotEmpty(schemaVersion, nameof(schemaVersion));
+        SchemaLocation     = String.IsNullOrWhiteSpace(schemaLocation) ? null : schemaLocation.Trim();
         Signatures         = signatures is not null ? [.. signatures.Select(s => new XElement(s))] : [];
+    }
+
+    internal void SetParsedXmlSignatures(IReadOnlyList<String> rawSignatures, Boolean nonCanonical)
+    {
+        rawXmlSignatures             = rawSignatures;
+        hasNonCanonicalXmlSignatures = nonCanonical;
     }
 
     /// <summary>
@@ -75,9 +108,12 @@ public sealed record DigitalCalibrationCertificate
 
         if (includeSchemaLocation)
         {
+            var effectiveSchemaLoc = !String.IsNullOrEmpty(SchemaLocation)
+                                         ? SchemaLocation
+                                         : $"{DCCSchema.NamespaceUri} https://ptb.de/dcc/v{SchemaVersion}/dcc.xsd";
             root.Add(
                 new XAttribute(XNamespace.Xmlns + "xsi", XsiNamespace.NamespaceName),
-                new XAttribute(XsiNamespace + "schemaLocation", $"{DCCSchema.NamespaceUri} https://ptb.de/dcc/v{SchemaVersion}/dcc.xsd"));
+                new XAttribute(XsiNamespace + "schemaLocation", effectiveSchemaLoc));
         }
 
         root.Add(new XAttribute("schemaVersion", SchemaVersion));
@@ -98,6 +134,60 @@ public sealed record DigitalCalibrationCertificate
             root.Add(new XElement(sig));
 
         return new XDocument(new XDeclaration("1.0", "UTF-8", null), root);
+    }
+
+    /// <summary>
+    /// Serializes this certificate according to the normative <b>Canonical DCC-XML Profile</b> (<c>MCBOR-DCC.md §5.1</c>):
+    /// UTF-8 without BOM, <c>&lt;?xml version="1.0" encoding="UTF-8"?&gt;</c> immediately followed by compact unformatted
+    /// <c>&lt;dcc:digitalCalibrationCertificate&gt;</c> (emitting <c>xsi:schemaLocation</c> only when <see cref="SchemaLocation"/> is set),
+    /// canonical PTB <c>administrativeData</c> child ordering, and verbatim <c>&lt;Signature&gt;</c> blocks spliced immediately before the closing root tag.
+    /// </summary>
+    public String ToCanonicalXmlString()
+        => ToCanonicalXmlString(includeSignatures: true);
+
+    internal String ToCanonicalXmlString(Boolean includeSignatures)
+    {
+        var dcc  = DCCSchema.Namespace;
+        var root = new XElement(
+            DCCSchema.RootElementName,
+            new XAttribute(XNamespace.Xmlns + "dcc", DCCSchema.NamespaceUri),
+            new XAttribute(XNamespace.Xmlns + "si",  DCCSchema.SINamespaceUri));
+
+        if (!String.IsNullOrEmpty(SchemaLocation))
+        {
+            root.Add(
+                new XAttribute(XNamespace.Xmlns + "xsi", XsiNamespace.NamespaceName),
+                new XAttribute(XsiNamespace + "schemaLocation", SchemaLocation));
+        }
+
+        root.Add(new XAttribute("schemaVersion", SchemaVersion));
+
+        if (ReportTitle is not null)
+            root.Add(ReportTitle.ToXml(dcc + "reportTitle"));
+
+        root.Add(AdministrativeData.ToXml(dcc + "administrativeData"));
+        root.Add(MeasurementResults.ToXml(dcc + "measurementResults"));
+
+        if (Comment is not null)
+            root.Add(Comment.ToXml(dcc + "comment"));
+
+        if (Document is not null)
+            root.Add(Document.ToXml(dcc + "document"));
+
+        var bodyXml = root.ToString(SaveOptions.DisableFormatting);
+        var rawSigs = includeSignatures ? GetRawXmlSignatures() : [];
+        if (rawSigs.Count == 0)
+            return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + bodyXml;
+
+        const String closingTag = "</dcc:digitalCalibrationCertificate>";
+        var prefixLen = bodyXml.Length - closingTag.Length;
+        var sb        = new StringBuilder(38 + bodyXml.Length + rawSigs.Sum(s => s.Length));
+        sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+        sb.Append(bodyXml, 0, prefixLen);
+        foreach (var rawSig in rawSigs)
+            sb.Append(rawSig);
+        sb.Append(closingTag);
+        return sb.ToString();
     }
 
     /// <summary>
@@ -332,9 +422,10 @@ public sealed record DigitalCalibrationCertificate
         if (validateSchema && !DCCSchema.Validate(document).IsValid)
             return false;
 
-        var dcc           = DCCSchema.Namespace;
-        var ds            = DCCSchema.XmlDSigNamespace;
-        var schemaVersion = root.Attribute("schemaVersion")?.Value;
+        var dcc            = DCCSchema.Namespace;
+        var ds             = DCCSchema.XmlDSigNamespace;
+        var schemaVersion  = root.Attribute("schemaVersion")?.Value;
+        var schemaLocation = root.Attribute(XsiNamespace + "schemaLocation")?.Value;
         if (String.IsNullOrWhiteSpace(schemaVersion))
             return false;
 
@@ -350,22 +441,34 @@ public sealed record DigitalCalibrationCertificate
 
         DCCComment? comment = null;
         if (root.Element(dcc + "comment") is { } commentEl)
-            comment = new DCCComment(commentEl.Elements());
+            comment = DCCComment.FromParentElement(commentEl);
 
         DCCByteData? docAttachment = null;
         if (root.Element(dcc + "document") is { } docEl && !DCCByteData.TryParse(docEl, out docAttachment))
             return false;
 
-        var signatures = root.Elements(ds + "Signature").Select(s => new XElement(s)).ToArray();
+        var signatures = root.Elements(ds + "Signature").Select(DCCCustomXml.CloneAndHoistForeignNamespaces).ToArray();
 
-        certificate = new DigitalCalibrationCertificate(
+        var parsedCert = new DigitalCalibrationCertificate(
             administrativeData: admin,
             measurementResults: results,
             reportTitle:        reportTitle,
             comment:            comment,
             document:           docAttachment,
             schemaVersion:      schemaVersion.Trim(),
-            signatures:         signatures);
+            signatures:         signatures,
+            schemaLocation:     schemaLocation);
+
+        if (signatures.Length > 0)
+        {
+            var rawSigs          = signatures.Select(s => s.ToString(SaveOptions.DisableFormatting)).ToArray();
+            var inputExcC14n     = DCCXmlSignature.ComputeUnsignedExclusiveC14NBytes(document);
+            var canonicalExcC14n = DCCXmlSignature.ComputeUnsignedExclusiveC14NBytes(parsedCert.ToCanonicalXmlString(includeSignatures: false));
+            var isNonCanonical   = !inputExcC14n.AsSpan().SequenceEqual(canonicalExcC14n);
+            parsedCert.SetParsedXmlSignatures(rawSigs, isNonCanonical);
+        }
+
+        certificate = parsedCert;
         return true;
     }
 

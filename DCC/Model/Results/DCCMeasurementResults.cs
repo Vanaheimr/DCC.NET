@@ -298,10 +298,12 @@ public sealed record DCCFormulaUncertainty(
         }
 
         Double? p = null;
-        if (element.Element(si + "coverageProbability") is { } pEl &&
-            !DSIXmlFormatting.TryParseOptionalProbability(pEl.Value, out p))
+        if (element.Element(si + "coverageProbability") is { } pEl)
         {
-            return false;
+            if (!DSIXmlFormatting.TryParseOptionalProbability(pEl.Value, out var parsedProb))
+                return false;
+
+            p = parsedProb ?? Double.NaN;
         }
 
         result = new DCCFormulaUncertainty(formula, k, p, DCCReferenceAttributes.ReadFrom(element));
@@ -403,6 +405,82 @@ public sealed record DCCUncertaintyEntry
             if (!DCCFormulaUncertainty.TryParse(fEl, out var fm))
                 return false;
             result = FromFormula(fm, name, desc, DCCReferenceAttributes.ReadFrom(element));
+            return true;
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
+/// Deprecated relative measurement uncertainty (<c>dcc:relativeUncertaintyDeprecatedType</c>)
+/// permitted directly under <c>&lt;dcc:quantity&gt;</c> (<c>&lt;dcc:relativeUncertaintySingle&gt;</c> or <c>&lt;dcc:relativeUncertaintyXmlList&gt;</c>).
+/// </summary>
+public sealed record DCCRelativeUncertaintyDeprecated
+{
+    /// <summary>Gets the scalar <see cref="DSIReal"/> payload when represented via <c>&lt;dcc:relativeUncertaintySingle&gt;</c>.</summary>
+    [SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "Matches PTB DCC XSD relativeUncertaintySingle / single choice.")]
+    public DSIReal? Single { get; }
+
+    /// <summary>Gets the vector <see cref="DSIRealListXmlList"/> payload when represented via <c>&lt;dcc:relativeUncertaintyXmlList&gt;</c>.</summary>
+    public DSIRealListXmlList? XmlList { get; }
+
+    private DCCRelativeUncertaintyDeprecated(DSIReal? singleValue, DSIRealListXmlList? xmlList)
+    {
+        Single  = singleValue;
+        XmlList = xmlList;
+    }
+
+    /// <summary>Creates a deprecated scalar relative uncertainty (<c>&lt;dcc:relativeUncertaintySingle&gt;</c>).</summary>
+    public static DCCRelativeUncertaintyDeprecated FromSingle(DSIReal realValue)
+    {
+        ArgumentNullException.ThrowIfNull(realValue);
+        return new(realValue, null);
+    }
+
+    /// <summary>Creates a deprecated vector relative uncertainty (<c>&lt;dcc:relativeUncertaintyXmlList&gt;</c>).</summary>
+    public static DCCRelativeUncertaintyDeprecated FromXmlList(DSIRealListXmlList xmlList)
+    {
+        ArgumentNullException.ThrowIfNull(xmlList);
+        return new(null, xmlList);
+    }
+
+    internal XElement ToXml(XName elementName)
+    {
+        var dcc = DCCSchema.Namespace;
+        return Single is not null
+            ? new XElement(elementName, new XElement(dcc + "relativeUncertaintySingle",  Single.ToXml().Elements()))
+            : new XElement(elementName, new XElement(dcc + "relativeUncertaintyXmlList", XmlList!.ToXml().Elements()));
+    }
+
+    internal static Boolean TryParse(XElement? element, [NotNullWhen(true)] out DCCRelativeUncertaintyDeprecated? result)
+    {
+        result = null;
+        if (element is null)
+            return false;
+
+        var dcc      = DCCSchema.Namespace;
+        var singleEl = element.Element(dcc + "relativeUncertaintySingle");
+        var listEl   = element.Element(dcc + "relativeUncertaintyXmlList");
+
+        if (singleEl is not null && listEl is not null)
+            return false;
+
+        if (singleEl is not null)
+        {
+            if (!DSIReal.TryParse(new XElement(DSIReal.XmlName, singleEl.Elements()), out var real))
+                return false;
+
+            result = FromSingle(real);
+            return true;
+        }
+
+        if (listEl is not null)
+        {
+            if (!DSIRealListXmlList.TryParse(new XElement(DSIRealListXmlList.XmlName, listEl.Elements()), out var list))
+                return false;
+
+            result = FromXmlList(list);
             return true;
         }
 
@@ -858,17 +936,19 @@ public sealed record DCCInfluenceCondition(
 /// </summary>
 public sealed record DCCQuantity(
     DCCQuantityValue                     Value,
-    DCCText?                             Name                = null,
-    DCCRichContent?                      Description         = null,
-    DCCUncertaintyList?                  Uncertainties       = null,
-    IReadOnlyList<DCCMeasurand>?         Measurands          = null,
-    IReadOnlyList<DCCUsedMethod>?        UsedMethods         = null,
-    IReadOnlyList<DCCSoftware>?          UsedSoftware        = null,
-    DCCMeasuringEquipmentList?           MeasuringEquipments = null,
-    IReadOnlyList<DCCInfluenceCondition>? InfluenceConditions = null,
-    IReadOnlyList<DCCStatementMetaData>? MeasurementMetaData = null,
-    DCCReferenceAttributes?              References          = null,
-    Int32?                               Index               = null)
+    DCCText?                             Name                          = null,
+    DCCRichContent?                      Description                   = null,
+    DCCUncertaintyList?                  Uncertainties                 = null,
+    IReadOnlyList<DCCMeasurand>?         Measurands                    = null,
+    IReadOnlyList<DCCUsedMethod>?        UsedMethods                   = null,
+    IReadOnlyList<DCCSoftware>?          UsedSoftware                  = null,
+    DCCMeasuringEquipmentList?           MeasuringEquipments           = null,
+    IReadOnlyList<DCCInfluenceCondition>? InfluenceConditions           = null,
+    IReadOnlyList<DCCStatementMetaData>? MeasurementMetaData           = null,
+    DCCReferenceAttributes?              References                    = null,
+    Int32?                               Index                         = null,
+    DCCRelativeUncertaintyDeprecated?    RelativeUncertaintyDeprecated = null,
+    DCCReferenceAttributes?              MeasurandsReferences          = null)
 {
     /// <summary>
     /// Creates a <see cref="DCCQuantity"/> directly from a <c>MetrologicalCBOR.NET</c> <see cref="MetrologicalValue"/>.
@@ -928,10 +1008,15 @@ public sealed record DCCQuantity(
 
         el.Add(Value.ToXml(allowSIList: true));
 
-        if (Uncertainties is not null)
+        if (RelativeUncertaintyDeprecated is not null && Uncertainties is not null)
+            throw new InvalidOperationException("dcc:quantityType permits either <dcc:relativeUncertainty> or <dcc:uncertainties>, not both.");
+
+        if (RelativeUncertaintyDeprecated is not null)
+            el.Add(RelativeUncertaintyDeprecated.ToXml(dcc + "relativeUncertainty"));
+        else if (Uncertainties is not null)
             el.Add(Uncertainties.ToXml(dcc + "uncertainties"));
 
-        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true);
+        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true, measurandsReferences: MeasurandsReferences);
 
         References?.WriteTo(el);
         if (Index.HasValue)
@@ -956,11 +1041,20 @@ public sealed record DCCQuantity(
         if (!DCCQuantityValue.TryExtractFromParent(element, allowSIList: true, out var val))
             return false;
 
-        DCCUncertaintyList? uncs = null;
-        if (element.Element(dcc + "uncertainties") is { } uEl && !DCCUncertaintyList.TryParse(uEl, out uncs))
+        var relDeprEl = element.Element(dcc + "relativeUncertainty");
+        var uncListEl = element.Element(dcc + "uncertainties");
+        if (relDeprEl is not null && uncListEl is not null)
             return false;
 
-        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var methods, out var sw, out var equip, out var conds, out var meta))
+        DCCRelativeUncertaintyDeprecated? relDepr = null;
+        if (relDeprEl is not null && !DCCRelativeUncertaintyDeprecated.TryParse(relDeprEl, out relDepr))
+            return false;
+
+        DCCUncertaintyList? uncs = null;
+        if (uncListEl is not null && !DCCUncertaintyList.TryParse(uncListEl, out uncs))
+            return false;
+
+        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var measurandsRefs, out var methods, out var sw, out var equip, out var conds, out var meta))
             return false;
 
         Int32? idx = null;
@@ -971,7 +1065,7 @@ public sealed record DCCQuantity(
             idx = parsedIdx;
         }
 
-        result = new DCCQuantity(val, name, desc, uncs, measurands, methods, sw, equip, conds, meta, DCCReferenceAttributes.ReadFrom(element), idx);
+        result = new DCCQuantity(val, name, desc, uncs, measurands, methods, sw, equip, conds, meta, DCCReferenceAttributes.ReadFrom(element), idx, relDepr, measurandsRefs);
         return true;
     }
 }
@@ -1041,6 +1135,9 @@ public sealed record DCCResultDataList
     /// <summary>Gets optional measurands.</summary>
     public IReadOnlyList<DCCMeasurand>? Measurands { get; }
 
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:measurands&gt;</c> container.</summary>
+    public DCCReferenceAttributes? MeasurandsReferences { get; init; }
+
     /// <summary>Gets optional used methods.</summary>
     public IReadOnlyList<DCCUsedMethod>? UsedMethods { get; }
 
@@ -1067,19 +1164,20 @@ public sealed record DCCResultDataList
 
     /// <summary>Creates a validated <see cref="DCCResultDataList"/>.</summary>
     public DCCResultDataList(IEnumerable<DCCListEntry>             entries,
-                             DCCText?                              name                = null,
-                             DCCRichContent?                       description         = null,
-                             DateTimeOffset?                       dateTime            = null,
-                             IEnumerable<DateTimeOffset>?          dateTimeXmlList     = null,
-                             IEnumerable<DCCMeasurand>?            measurands          = null,
-                             IEnumerable<DCCUsedMethod>?           usedMethods         = null,
-                             IEnumerable<DCCSoftware>?             usedSoftware        = null,
-                             DCCMeasuringEquipmentList?            measuringEquipments = null,
-                             IEnumerable<DCCInfluenceCondition>?   influenceConditions = null,
-                             IEnumerable<DCCStatementMetaData>?    measurementMetaData = null,
-                             DCCUncertaintyList?                   uncertainties       = null,
-                             DCCReferenceAttributes?               references          = null,
-                             Int32?                                listDimension       = null)
+                             DCCText?                              name                 = null,
+                             DCCRichContent?                       description          = null,
+                             DateTimeOffset?                       dateTime             = null,
+                             IEnumerable<DateTimeOffset>?          dateTimeXmlList      = null,
+                             IEnumerable<DCCMeasurand>?            measurands           = null,
+                             IEnumerable<DCCUsedMethod>?           usedMethods          = null,
+                             IEnumerable<DCCSoftware>?             usedSoftware         = null,
+                             DCCMeasuringEquipmentList?            measuringEquipments  = null,
+                             IEnumerable<DCCInfluenceCondition>?   influenceConditions  = null,
+                             IEnumerable<DCCStatementMetaData>?    measurementMetaData  = null,
+                             DCCUncertaintyList?                   uncertainties        = null,
+                             DCCReferenceAttributes?               references           = null,
+                             Int32?                                listDimension        = null,
+                             DCCReferenceAttributes?               measurandsReferences = null)
     {
         ArgumentNullException.ThrowIfNull(entries);
         var arr = entries.ToArray();
@@ -1089,20 +1187,21 @@ public sealed record DCCResultDataList
         if (listDimension is <= 0)
             throw new ArgumentOutOfRangeException(nameof(listDimension), "listDimension must be a positive integer.");
 
-        Entries             = arr;
-        Name                = name;
-        Description         = description;
-        DateTime            = dateTime;
-        DateTimeXmlList     = dateTimeXmlList     is not null ? [.. dateTimeXmlList]     : null;
-        Measurands          = measurands          is not null ? [.. measurands]          : null;
-        UsedMethods         = usedMethods         is not null ? [.. usedMethods]         : null;
-        UsedSoftware        = usedSoftware        is not null ? [.. usedSoftware]        : null;
-        MeasuringEquipments = measuringEquipments;
-        InfluenceConditions = influenceConditions is not null ? [.. influenceConditions] : null;
-        MeasurementMetaData = measurementMetaData is not null ? [.. measurementMetaData] : null;
-        Uncertainties       = uncertainties;
-        References          = references;
-        ListDimension       = listDimension;
+        Entries              = arr;
+        Name                 = name;
+        Description          = description;
+        DateTime             = dateTime;
+        DateTimeXmlList      = dateTimeXmlList     is not null ? [.. dateTimeXmlList]     : null;
+        Measurands           = measurands          is not null ? [.. measurands]          : null;
+        MeasurandsReferences = measurandsReferences;
+        UsedMethods          = usedMethods         is not null ? [.. usedMethods]         : null;
+        UsedSoftware         = usedSoftware        is not null ? [.. usedSoftware]        : null;
+        MeasuringEquipments  = measuringEquipments;
+        InfluenceConditions  = influenceConditions is not null ? [.. influenceConditions] : null;
+        MeasurementMetaData  = measurementMetaData is not null ? [.. measurementMetaData] : null;
+        Uncertainties        = uncertainties;
+        References           = references;
+        ListDimension        = listDimension;
     }
 
     internal XElement ToXml(XName elementName)
@@ -1124,7 +1223,7 @@ public sealed record DCCResultDataList
         foreach (var entry in Entries)
             el.Add(entry.ToXml());
 
-        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true);
+        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true, measurandsReferences: MeasurandsReferences);
 
         if (Uncertainties is not null)
             el.Add(Uncertainties.ToXml(dcc + "uncertainties"));
@@ -1190,7 +1289,7 @@ public sealed record DCCResultDataList
         if (entries.Count == 0)
             return false;
 
-        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var methods, out var sw, out var equip, out var conds, out var meta))
+        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var measurandsRefs, out var methods, out var sw, out var equip, out var conds, out var meta))
             return false;
 
         DCCUncertaintyList? uncs = null;
@@ -1205,7 +1304,7 @@ public sealed record DCCResultDataList
             dim = parsedDim;
         }
 
-        result = new DCCResultDataList(entries, name, desc, dt, dtList, measurands, methods, sw, equip, conds, meta, uncs, DCCReferenceAttributes.ReadFrom(element), dim);
+        result = new DCCResultDataList(entries, name, desc, dt, dtList, measurands, methods, sw, equip, conds, meta, uncs, DCCReferenceAttributes.ReadFrom(element), dim, measurandsRefs);
         return true;
     }
 }
@@ -1431,6 +1530,9 @@ public sealed record DCCMeasurementResult
     /// <summary>Gets optional measurands.</summary>
     public IReadOnlyList<DCCMeasurand>? Measurands { get; }
 
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:measurands&gt;</c> container.</summary>
+    public DCCReferenceAttributes? MeasurandsReferences { get; init; }
+
     /// <summary>Gets optional used methods.</summary>
     public IReadOnlyList<DCCUsedMethod>? UsedMethods { get; }
 
@@ -1455,14 +1557,15 @@ public sealed record DCCMeasurementResult
     /// <summary>Creates a validated <see cref="DCCMeasurementResult"/>.</summary>
     public DCCMeasurementResult(DCCText                             name,
                                 IEnumerable<DCCResult>              results,
-                                DCCRichContent?                     description         = null,
-                                IEnumerable<DCCMeasurand>?          measurands          = null,
-                                IEnumerable<DCCUsedMethod>?         usedMethods         = null,
-                                IEnumerable<DCCSoftware>?           usedSoftware        = null,
-                                DCCMeasuringEquipmentList?          measuringEquipments = null,
-                                IEnumerable<DCCInfluenceCondition>? influenceConditions = null,
-                                IEnumerable<DCCStatementMetaData>?  measurementMetaData = null,
-                                DCCReferenceAttributes?             references          = null)
+                                DCCRichContent?                     description          = null,
+                                IEnumerable<DCCMeasurand>?          measurands           = null,
+                                IEnumerable<DCCUsedMethod>?         usedMethods          = null,
+                                IEnumerable<DCCSoftware>?           usedSoftware         = null,
+                                DCCMeasuringEquipmentList?          measuringEquipments  = null,
+                                IEnumerable<DCCInfluenceCondition>? influenceConditions  = null,
+                                IEnumerable<DCCStatementMetaData>?  measurementMetaData  = null,
+                                DCCReferenceAttributes?             references           = null,
+                                DCCReferenceAttributes?             measurandsReferences = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(results);
@@ -1470,16 +1573,17 @@ public sealed record DCCMeasurementResult
         if (arr.Length == 0)
             throw new ArgumentException("A <dcc:measurementResult> requires at least one <dcc:result>.", nameof(results));
 
-        Name                = name;
-        Results             = arr;
-        Description         = description;
-        Measurands          = measurands          is not null ? [.. measurands]          : null;
-        UsedMethods         = usedMethods         is not null ? [.. usedMethods]         : null;
-        UsedSoftware        = usedSoftware        is not null ? [.. usedSoftware]        : null;
-        MeasuringEquipments = measuringEquipments;
-        InfluenceConditions = influenceConditions is not null ? [.. influenceConditions] : null;
-        MeasurementMetaData = measurementMetaData is not null ? [.. measurementMetaData] : null;
-        References          = references;
+        Name                 = name;
+        Results              = arr;
+        Description          = description;
+        Measurands           = measurands          is not null ? [.. measurands]          : null;
+        MeasurandsReferences = measurandsReferences;
+        UsedMethods          = usedMethods         is not null ? [.. usedMethods]         : null;
+        UsedSoftware         = usedSoftware        is not null ? [.. usedSoftware]        : null;
+        MeasuringEquipments  = measuringEquipments;
+        InfluenceConditions  = influenceConditions is not null ? [.. influenceConditions] : null;
+        MeasurementMetaData  = measurementMetaData is not null ? [.. measurementMetaData] : null;
+        References           = references;
     }
 
     internal XElement ToXml(XName elementName)
@@ -1490,7 +1594,7 @@ public sealed record DCCMeasurementResult
         if (Description is not null)
             el.Add(Description.ToXml(dcc + "description"));
 
-        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, measurementMetaData: null, metaDataAtEnd: false);
+        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, measurementMetaData: null, metaDataAtEnd: false, measurandsReferences: MeasurandsReferences);
 
         el.Add(new XElement(dcc + "results", Results.Select(r => r.ToXml(dcc + "result"))));
 
@@ -1516,7 +1620,7 @@ public sealed record DCCMeasurementResult
         if (element.Element(dcc + "description") is { } dEl && !DCCRichContent.TryParse(dEl, out desc))
             return false;
 
-        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var methods, out var sw, out var equip, out var conds, out var meta))
+        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var measurandsRefs, out var methods, out var sw, out var equip, out var conds, out var meta))
             return false;
 
         var resList = new List<DCCResult>();
@@ -1529,7 +1633,7 @@ public sealed record DCCMeasurementResult
         if (resList.Count == 0)
             return false;
 
-        result = new DCCMeasurementResult(name, resList, desc, measurands, methods, sw, equip, conds, meta, DCCReferenceAttributes.ReadFrom(element));
+        result = new DCCMeasurementResult(name, resList, desc, measurands, methods, sw, equip, conds, meta, DCCReferenceAttributes.ReadFrom(element), measurandsRefs);
         return true;
     }
 }
@@ -1545,6 +1649,9 @@ public sealed record DCCMeasurementResultList
 
     /// <summary>Gets optional global measurands shared across all measurement results.</summary>
     public IReadOnlyList<DCCMeasurand>? Measurands { get; }
+
+    /// <summary>Gets optional XML reference attributes on the <c>&lt;dcc:measurands&gt;</c> container.</summary>
+    public DCCReferenceAttributes? MeasurandsReferences { get; init; }
 
     /// <summary>Gets optional global calibration methods.</summary>
     public IReadOnlyList<DCCUsedMethod>? UsedMethods { get; }
@@ -1563,25 +1670,27 @@ public sealed record DCCMeasurementResultList
 
     /// <summary>Creates a validated <see cref="DCCMeasurementResultList"/>.</summary>
     public DCCMeasurementResultList(IEnumerable<DCCMeasurementResult>   measurementResults,
-                                    IEnumerable<DCCMeasurand>?          measurands          = null,
-                                    IEnumerable<DCCUsedMethod>?         usedMethods         = null,
-                                    IEnumerable<DCCSoftware>?           usedSoftware        = null,
-                                    DCCMeasuringEquipmentList?          measuringEquipments = null,
-                                    IEnumerable<DCCInfluenceCondition>? influenceConditions = null,
-                                    IEnumerable<DCCStatementMetaData>?  measurementMetaData = null)
+                                    IEnumerable<DCCMeasurand>?          measurands           = null,
+                                    IEnumerable<DCCUsedMethod>?         usedMethods          = null,
+                                    IEnumerable<DCCSoftware>?           usedSoftware         = null,
+                                    DCCMeasuringEquipmentList?          measuringEquipments  = null,
+                                    IEnumerable<DCCInfluenceCondition>? influenceConditions  = null,
+                                    IEnumerable<DCCStatementMetaData>?  measurementMetaData  = null,
+                                    DCCReferenceAttributes?             measurandsReferences = null)
     {
         ArgumentNullException.ThrowIfNull(measurementResults);
         var arr = measurementResults.ToArray();
         if (arr.Length == 0)
             throw new ArgumentException("Ring 2 <dcc:measurementResults> requires at least one <dcc:measurementResult>.", nameof(measurementResults));
 
-        MeasurementResults  = arr;
-        Measurands          = measurands          is not null ? [.. measurands]          : null;
-        UsedMethods         = usedMethods         is not null ? [.. usedMethods]         : null;
-        UsedSoftware        = usedSoftware        is not null ? [.. usedSoftware]        : null;
-        MeasuringEquipments = measuringEquipments;
-        InfluenceConditions = influenceConditions is not null ? [.. influenceConditions] : null;
-        MeasurementMetaData = measurementMetaData is not null ? [.. measurementMetaData] : null;
+        MeasurementResults   = arr;
+        Measurands           = measurands          is not null ? [.. measurands]          : null;
+        MeasurandsReferences = measurandsReferences;
+        UsedMethods          = usedMethods         is not null ? [.. usedMethods]         : null;
+        UsedSoftware         = usedSoftware        is not null ? [.. usedSoftware]        : null;
+        MeasuringEquipments  = measuringEquipments;
+        InfluenceConditions  = influenceConditions is not null ? [.. influenceConditions] : null;
+        MeasurementMetaData  = measurementMetaData is not null ? [.. measurementMetaData] : null;
     }
 
     /// <summary>
@@ -1626,7 +1735,7 @@ public sealed record DCCMeasurementResultList
         var dcc = DCCSchema.Namespace;
         var el  = new XElement(elementName);
 
-        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true);
+        DCCContextSections.WriteTo(el, Measurands, UsedMethods, UsedSoftware, MeasuringEquipments, InfluenceConditions, MeasurementMetaData, metaDataAtEnd: true, measurandsReferences: MeasurandsReferences);
         el.Add(MeasurementResults.Select(mr => mr.ToXml(dcc + "measurementResult")));
         return el;
     }
@@ -1638,7 +1747,7 @@ public sealed record DCCMeasurementResultList
             return false;
 
         var dcc = DCCSchema.Namespace;
-        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var methods, out var sw, out var equip, out var conds, out var meta))
+        if (!DCCContextSections.TryReadFrom(element, out var measurands, out var measurandsRefs, out var methods, out var sw, out var equip, out var conds, out var meta))
             return false;
 
         var mrList = new List<DCCMeasurementResult>();
@@ -1651,7 +1760,7 @@ public sealed record DCCMeasurementResultList
         if (mrList.Count == 0)
             return false;
 
-        result = new DCCMeasurementResultList(mrList, measurands, methods, sw, equip, conds, meta);
+        result = new DCCMeasurementResultList(mrList, measurands, methods, sw, equip, conds, meta, measurandsRefs);
         return true;
     }
 }
@@ -1672,6 +1781,9 @@ public sealed record DCCComment
         Elements = [.. elements.Select(e => new XElement(e))];
     }
 
+    internal static DCCComment FromParentElement(XElement commentElement)
+        => new(commentElement.Elements().Select(el => DCCCustomXml.CloneAndHoistForeignNamespaces(el, stripIndentationWhitespace: true)));
+
     internal XElement ToXml(XName elementName)
         => new(elementName, Elements.Select(e => new XElement(e)));
 }
@@ -1685,12 +1797,17 @@ internal static class DCCContextSections
                                  DCCMeasuringEquipmentList?           measuringEquipments,
                                  IReadOnlyList<DCCInfluenceCondition>? influenceConditions,
                                  IReadOnlyList<DCCStatementMetaData>? measurementMetaData,
-                                 Boolean                              metaDataAtEnd)
+                                 Boolean                              metaDataAtEnd,
+                                 DCCReferenceAttributes?              measurandsReferences = null)
     {
         var dcc = DCCSchema.Namespace;
 
         if (measurands is { Count: > 0 })
-            target.Add(new XElement(dcc + "measurands", measurands.Select(m => m.ToXml(dcc + "measurand"))));
+        {
+            var mListEl = new XElement(dcc + "measurands", measurands.Select(m => m.ToXml(dcc + "measurand")));
+            measurandsReferences?.WriteTo(mListEl);
+            target.Add(mListEl);
+        }
 
         if (usedMethods is { Count: > 0 })
             target.Add(new XElement(dcc + "usedMethods", usedMethods.Select(m => m.ToXml(dcc + "usedMethod"))));
@@ -1710,18 +1827,20 @@ internal static class DCCContextSections
 
     internal static Boolean TryReadFrom(XElement                             element,
                                         out List<DCCMeasurand>?              measurands,
+                                        out DCCReferenceAttributes?          measurandsReferences,
                                         out List<DCCUsedMethod>?             usedMethods,
                                         out List<DCCSoftware>?               usedSoftware,
                                         out DCCMeasuringEquipmentList?       measuringEquipments,
                                         out List<DCCInfluenceCondition>?     influenceConditions,
                                         out List<DCCStatementMetaData>?      measurementMetaData)
     {
-        measurands          = null;
-        usedMethods         = null;
-        usedSoftware        = null;
-        measuringEquipments = null;
-        influenceConditions = null;
-        measurementMetaData = null;
+        measurands           = null;
+        measurandsReferences = null;
+        usedMethods          = null;
+        usedSoftware         = null;
+        measuringEquipments  = null;
+        influenceConditions  = null;
+        measurementMetaData  = null;
 
         var dcc = DCCSchema.Namespace;
 
@@ -1734,6 +1853,7 @@ internal static class DCCContextSections
                 measurands.Add(m);
             }
             if (measurands.Count == 0) return false;
+            measurandsReferences = DCCReferenceAttributes.ReadFrom(mListEl);
         }
 
         if (element.Element(dcc + "usedMethods") is { } umListEl)
