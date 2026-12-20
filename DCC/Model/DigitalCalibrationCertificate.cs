@@ -216,6 +216,12 @@ public sealed record DigitalCalibrationCertificate
                                   Boolean           allowCoSignatures = false)
         => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, certificate, signatureId, allowCoSignatures);
 
+    /// <summary>Signs this certificate using HashML-DSA.</summary>
+    public String SignToXmlString(DCCHashMLDsaKey signingKey,
+                                  String?          signatureId       = null,
+                                  Boolean          allowCoSignatures = false)
+        => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, signatureId, allowCoSignatures);
+
     /// <summary>Signs this certificate using HashSLH-DSA.</summary>
     public String SignToXmlString(DCCHashSlhDsaKey signingKey,
                                   String?          signatureId       = null,

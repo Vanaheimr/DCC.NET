@@ -128,7 +128,5 @@ public static class DCCSlhDsaKey
                                                                 Boolean validateSchema = true,
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
-                                      new(bytes => DCCCompositeKey.ImportSubjectPublicKeyInfo(bytes),
-                                          bytes => ImportSubjectPublicKeyInfo(bytes, provider),
-                                          bytes => ImportHashSubjectPublicKeyInfo(bytes, provider)));
+                                      EmbeddedKeyProviders.Create(slh: provider));
 }

@@ -21,7 +21,7 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
   - **Ring 3 & Ring 4:** `DCCComment` (foreign-namespace XML extensions, e.g. EVSE/OCMF public-key metadata) and `DCCByteData` (`<dcc:document>` Base64 binary attachments such as PDF/HTML reports).
 - **Classical, Post-Quantum (PQC), and Hybrid XMLDSig (`DCCXmlSignature`):**
   - **Classical:** RSA (`rsa-sha256/384/512`) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
-  - **Post-Quantum (PQC):** Native `.NET 11` NIST FIPS 204 **`ML-DSA`** (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 **`SLH-DSA`** and [HashSLH-DSA](#hashslh-dsa) with an optional [Bouncy Castle fallback](#portable-slh-dsa).
+  - **Post-Quantum (PQC):** NIST FIPS 204 **ML-DSA** and [HashML-DSA](#hashml-dsa) (44, 65 and 87), plus NIST FIPS 205 **SLH-DSA** and [HashSLH-DSA](#hashslh-dsa). An optional Bouncy Castle provider covers HashML-DSA and both SLH-DSA modes.
   - **Atomic Composite Hybrid** supports the platform's `CompositeMLDsa` algorithms and all 18 RFC 10073 profiles through the optional [portable provider](#portable-composite-ml-dsa).
   - **Dual Parallel Hybrid & Multi-Signature Co-Signing:** Attaches independent Classical + Post-Quantum `<ds:Signature>` blocks via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`), verified under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
 - **Complete D-SI v2.3.0 Domain Model (`DCC/DSI/`):**
@@ -169,6 +169,33 @@ var dualCheck = DCCXmlSignature.Verify(
 ```
 
 ---
+
+### HashML-DSA
+
+`DCCHashMLDsaKey.GenerateKey` and `ImportSubjectPublicKeyInfo` use the .NET 11
+platform provider. The optional `DCC.Portable` package offers automatic
+selection through `DCCMLDsaKey` for ML-DSA-44, -65 and -87 with SHA-512.
+
+```csharp
+using var signer = DCCMLDsaKey.GenerateHashKey(MLDsaAlgorithm.MLDsa65);
+var xml = dcc.SignToXmlString(signer);
+// Provision this public key independently when authenticating the signer.
+using var verifier = DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo());
+var result = DCCXmlSignature.Verify(xml, verifier);
+```
+
+`MLDsaSignatureProvider.Auto` selects `DotNet` when `MLDsa.IsSupported`
+is true and `Portable` (Bouncy Castle) otherwise. Pass the original message
+and optional context of up to 255 bytes to `SignData` and `VerifyData`.
+The .NET provider uses the experimental prehash API. Bouncy Castle's
+`HashMLDsaSigner` processes the message directly.
+
+The XML profile uses the [NIST HashML-DSA OIDs](https://csrc.nist.gov/projects/computer-security-objects-register/algorithm-registration)
+as `urn:oid:` SignatureMethod values. It signs canonical SignedInfo with an
+empty context. The XML reference digest is also SHA-512. Use a standalone
+DER SubjectPublicKeyInfo for key exchange. [RFC 9881 §8.3](https://www.rfc-editor.org/rfc/rfc9881.html#section-8.3)
+excludes HashML-DSA from PKIX. `DCCMLDsaKey.VerifyEmbedded(xml)` checks
+integrity without establishing the signer's identity.
 
 ### Portable SLH-DSA
 

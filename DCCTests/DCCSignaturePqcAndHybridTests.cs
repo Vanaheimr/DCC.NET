@@ -273,6 +273,60 @@ public sealed class DCCSignaturePqcAndHybridTests
         }
     }
 
+    private static readonly MLDsaAlgorithm[] AllMLDsaAlgorithms =
+        [MLDsaAlgorithm.MLDsa44, MLDsaAlgorithm.MLDsa65, MLDsaAlgorithm.MLDsa87];
+
+    [TestCaseSource(nameof(AllMLDsaAlgorithms))]
+    public void HashMLDsa_ExchangesKeysAndSignaturesAcrossProviders(MLDsaAlgorithm algorithm)
+    {
+        const MLDsaSignatureProvider portable = MLDsaSignatureProvider.Portable;
+        using var key = DCCMLDsaKey.GenerateHashKey(algorithm, portable);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(spki);
+        var dcc = CreateSampleCalibratedDcc();
+        var xml = dcc.SignToXmlString(key);
+        var trusted = DCCXmlSignature.Verify(xml, verifier);
+        var embedded = DCCMLDsaKey.VerifyEmbedded(xml, portable, policy: DCCSignaturePolicy.RequirePostQuantum);
+        Byte[] message = [1, 2, 3];
+        Byte[] context = new Byte[255];
+        var signature = key.SignData(message, context);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(DCCMLDsaKey.GetProvider(key), Is.EqualTo(portable));
+            Assert.That(DCCMLDsaKey.GetProvider(verifier), Is.EqualTo(MLDsa.IsSupported ? MLDsaSignatureProvider.DotNet : portable));
+            Assert.That(verifier.ExportSubjectPublicKeyInfo(), Is.EqualTo(spki));
+            Assert.That(verifier.Algorithm, Is.EqualTo(algorithm));
+            Assert.That(xml, Does.Contain("urn:oid:" + key.AlgorithmOid));
+            Assert.That(trusted.AllValid, Is.True, String.Join(Environment.NewLine, trusted.Errors));
+            Assert.That(embedded.AllValid, Is.True, String.Join(Environment.NewLine, embedded.Errors));
+            Assert.That(embedded.IsQuantumResistant, Is.True);
+            Assert.That(embedded.IsHybridProtected, Is.False);
+            Assert.That(DCCMLDsaKey.VerifyEmbedded(xml, policy: DCCSignaturePolicy.RequireHybrid).AllValid, Is.False);
+            Assert.That(verifier.VerifyData(message, signature, context), Is.True);
+            Assert.That(verifier.VerifyData(message, signature), Is.False);
+            Assert.That(verifier.VerifyData(message, signature.AsSpan(..^1), context), Is.False);
+            Assert.That(verifier.VerifyData(message, signature, new Byte[256]), Is.False);
+            Assert.Throws<ArgumentOutOfRangeException>(() => key.SignData(message, new Byte[256]));
+            Assert.Throws<CryptographicException>(() => DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(spki.AsMemory(..^1)).Dispose());
+            Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(spki).Dispose());
+        }
+
+        if (MLDsa.IsSupported)
+        {
+            using var native = DCCMLDsaKey.GenerateHashKey(algorithm);
+            using var portableVerifier = DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(native.ExportSubjectPublicKeyInfo(), portable);
+            Assert.That(portableVerifier.VerifyData(message, native.SignData(message, context), context), Is.True);
+            Assert.That(DCCMLDsaKey.VerifyEmbedded(dcc.SignToXmlString(native), portable).AllValid, Is.True);
+            Assert.Throws<CryptographicException>(() => portableVerifier.SignData(message));
+            using var pure = MLDsa.GenerateKey(algorithm);
+            Assert.Throws<CryptographicException>(() => DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(pure.ExportSubjectPublicKeyInfo()).Dispose());
+            Assert.Throws<CryptographicException>(() => MLDsa.ImportSubjectPublicKeyInfo(spki).Dispose());
+        }
+        key.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => key.SignData(message));
+    }
+
     private static readonly SlhDsaAlgorithm[] AllSlhDsaAlgorithms =
     [
         SlhDsaAlgorithm.SlhDsaSha2_128s, SlhDsaAlgorithm.SlhDsaSha2_128f,

@@ -4,10 +4,10 @@
     <AssemblyName>org.GraphDefined.Vanaheimr.DCC</AssemblyName>
     <RootNamespace>org.GraphDefined.Vanaheimr.DCC</RootNamespace>
     <PackageId>org.GraphDefined.Vanaheimr.DCC</PackageId>
-    <Description>PTB Digital Calibration Certificate (DCC v3.4.0 / D-SI v2.3.0) library for .NET 11 with MetrologicalCBOR.NET integration and Classical, Post-Quantum (ML-DSA / SLH-DSA / HashSLH-DSA), and Hybrid XMLDSig signatures.</Description>
+    <Description>PTB Digital Calibration Certificate (DCC v3.4.0 / D-SI v2.3.0) library for .NET 11 with MetrologicalCBOR.NET integration and Classical, Post-Quantum (ML-DSA / HashML-DSA / SLH-DSA / HashSLH-DSA), and Hybrid XMLDSig signatures.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageTags>DCC;PTB;D-SI;Metrology;Calibration;MetrologicalCBOR;Eichrecht;PQC;ML-DSA;XMLDSig</PackageTags>
+    <PackageTags>DCC;PTB;D-SI;Metrology;Calibration;MetrologicalCBOR;Eichrecht;PQC;ML-DSA;HashML-DSA;FIPS204;XMLDSig</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
