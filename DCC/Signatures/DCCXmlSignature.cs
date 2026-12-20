@@ -681,13 +681,15 @@ public static class DCCXmlSignature
                                                         IEnumerable<DCCVerificationKey>? trustedKeys,
                                                         Boolean                          validateSchema = true,
                                                         DCCSignaturePolicy               policy         = DCCSignaturePolicy.RequireAllPresentValid)
-        => VerifyCore(signedXmlText, trustedKeys, validateSchema, policy, CompositeMLDsa.ImportSubjectPublicKeyInfo);
+        => VerifyCore(signedXmlText, trustedKeys, validateSchema, policy,
+                      CompositeMLDsa.ImportSubjectPublicKeyInfo, SlhDsa.ImportSubjectPublicKeyInfo);
 
     internal static DCCSignatureVerificationResult VerifyCore(String                           signedXmlText,
                                                               IEnumerable<DCCVerificationKey>? trustedKeys,
                                                               Boolean                          validateSchema,
                                                               DCCSignaturePolicy               policy,
-                                                              Func<Byte[], CompositeMLDsa>      importComposite)
+                                                              Func<Byte[], CompositeMLDsa>      importComposite,
+                                                              Func<Byte[], SlhDsa>              importSlhDsa)
     {
         ArgumentNullException.ThrowIfNull(signedXmlText);
 
@@ -727,7 +729,7 @@ public static class DCCXmlSignature
             if (sigNodes[i] is not XmlElement sigEl)
                 continue;
 
-            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importComposite);
+            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importComposite, importSlhDsa);
             sigInfos.Add(info);
 
             if (!String.IsNullOrWhiteSpace(info.SignerSubject))
@@ -801,7 +803,8 @@ public static class DCCXmlSignature
                                                                 Int32                sigIndex,
                                                                 DCCVerificationKey[]? trustedKeys,
                                                                 XmlNamespaceManager  nsMgr,
-                                                                Func<Byte[], CompositeMLDsa> importComposite)
+                                                                Func<Byte[], CompositeMLDsa> importComposite,
+                                                                Func<Byte[], SlhDsa>         importSlhDsa)
     {
         var sigId     = sigEl.GetAttribute("Id");
         if (String.IsNullOrWhiteSpace(sigId)) sigId = null;
@@ -899,7 +902,7 @@ public static class DCCXmlSignature
                     using var certVk = DCCVerificationKey.FromCertificate(embeddedCert);
                     sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
                 }
-                else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, importComposite, out var embeddedVk))
+                else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, importComposite, importSlhDsa, out var embeddedVk))
                 {
                     using (embeddedVk)
                     {
@@ -1241,6 +1244,7 @@ public static class DCCXmlSignature
                                                           String                                        sigAlgUri,
                                                           XmlNamespaceManager                           nsMgr,
                                                           Func<Byte[], CompositeMLDsa>                  importComposite,
+                                                          Func<Byte[], SlhDsa>                          importSlhDsa,
                                                           [NotNullWhen(true)] out DCCVerificationKey?   verificationKey)
     {
         verificationKey = null;
@@ -1290,7 +1294,7 @@ public static class DCCXmlSignature
 
                 if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
                 {
-                    verificationKey = DCCVerificationKey.CreateOwned(slhdsa: SlhDsa.ImportSubjectPublicKeyInfo(spki));
+                    verificationKey = DCCVerificationKey.CreateOwned(slhdsa: importSlhDsa(spki));
                     return true;
                 }
 

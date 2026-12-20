@@ -273,6 +273,107 @@ public sealed class DCCSignaturePqcAndHybridTests
         }
     }
 
+    private static readonly SlhDsaAlgorithm[] AllSlhDsaAlgorithms =
+    [
+        SlhDsaAlgorithm.SlhDsaSha2_128s, SlhDsaAlgorithm.SlhDsaSha2_128f,
+        SlhDsaAlgorithm.SlhDsaSha2_192s, SlhDsaAlgorithm.SlhDsaSha2_192f,
+        SlhDsaAlgorithm.SlhDsaSha2_256s, SlhDsaAlgorithm.SlhDsaSha2_256f,
+        SlhDsaAlgorithm.SlhDsaShake128s, SlhDsaAlgorithm.SlhDsaShake128f,
+        SlhDsaAlgorithm.SlhDsaShake192s, SlhDsaAlgorithm.SlhDsaShake192f,
+        SlhDsaAlgorithm.SlhDsaShake256s, SlhDsaAlgorithm.SlhDsaShake256f,
+    ];
+
+    [TestCaseSource(nameof(AllSlhDsaAlgorithms))]
+    public void PortableSlhDsa_SignsAndVerifiesWithAutomaticProvider(SlhDsaAlgorithm algorithm)
+    {
+        const SlhDsaSignatureProvider portable = SlhDsaSignatureProvider.Portable;
+        var expected = SlhDsa.IsSupported ? SlhDsaSignatureProvider.DotNet : portable;
+        using var key = DCCSlhDsaKey.GenerateKey(algorithm, SlhDsa.IsSupported ? portable : SlhDsaSignatureProvider.Auto);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCSlhDsaKey.ImportSubjectPublicKeyInfo(spki);
+        var dcc = CreateSampleCalibratedDcc();
+        var xml = dcc.SignToXmlString(key);
+        var trusted = DCCXmlSignature.Verify(xml, verifier, policy: DCCSignaturePolicy.RequirePostQuantum);
+        var embedded = DCCSlhDsaKey.VerifyEmbedded(xml, portable, policy: DCCSignaturePolicy.RequirePostQuantum);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(DCCSlhDsaKey.GetProvider(key), Is.EqualTo(portable));
+            Assert.That(DCCSlhDsaKey.GetProvider(verifier), Is.EqualTo(expected));
+            Assert.That(verifier.Algorithm, Is.EqualTo(algorithm));
+            Assert.That(verifier.ExportSubjectPublicKeyInfo(), Is.EqualTo(spki));
+            Assert.That(trusted.AllValid, Is.True, String.Join(Environment.NewLine, trusted.Errors));
+            Assert.That(embedded.AllValid, Is.True, String.Join(Environment.NewLine, embedded.Errors));
+            Assert.That(embedded.IsQuantumResistant, Is.True);
+            Assert.That(embedded.IsHybridProtected, Is.False);
+            Assert.That(DCCSlhDsaKey.VerifyEmbedded(xml, policy: DCCSignaturePolicy.RequireHybrid).AllValid, Is.False);
+        }
+
+        if (SlhDsa.IsSupported)
+        {
+            using var native = DCCSlhDsaKey.GenerateKey(algorithm);
+            Assert.That(DCCSlhDsaKey.GetProvider(native), Is.EqualTo(SlhDsaSignatureProvider.DotNet));
+            Assert.That(DCCSlhDsaKey.VerifyEmbedded(dcc.SignToXmlString(native), portable).AllValid, Is.True);
+        }
+        else
+            Assert.Throws<PlatformNotSupportedException>(() =>
+                DCCSlhDsaKey.GenerateKey(algorithm, SlhDsaSignatureProvider.DotNet).Dispose());
+    }
+
+    [Test]
+    public void SlhDsaAuto_UsesContextAndRejectsInvalidInputs()
+    {
+        using var key = DCCSlhDsaKey.GenerateKey(SlhDsaAlgorithm.SlhDsaSha2_128f);
+        var expected = SlhDsa.IsSupported ? SlhDsaSignatureProvider.DotNet : SlhDsaSignatureProvider.Portable;
+        Assert.That(DCCSlhDsaKey.GetProvider(key), Is.EqualTo(expected));
+        Byte[] message = [1, 2, 3];
+        Byte[] context = [4, 5];
+        var signature = key.SignData(message, context);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCSlhDsaKey.ImportSubjectPublicKeyInfo(spki, SlhDsaSignatureProvider.Portable);
+        Assert.That(verifier.VerifyData(message, signature, context), Is.True);
+        Assert.That(verifier.VerifyData(message, signature), Is.False);
+        signature[0] ^= 1;
+        Assert.That(verifier.VerifyData(message, signature, context), Is.False);
+        Assert.Throws<CryptographicException>(() => verifier.SignData(message));
+        Assert.Throws<CryptographicException>(() => verifier.ExportSlhDsaPrivateKey());
+        Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(spki.AsMemory(..^1)).Dispose());
+        Byte[] trailing = [.. spki, 0];
+        Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(trailing).Dispose());
+        Assert.Throws<ArgumentOutOfRangeException>(() => DCCSlhDsaKey.ResolveProvider((SlhDsaSignatureProvider) 99));
+    }
+
+    [Test]
+    public void SlhDsaSubjectPublicKeyInfo_RequiresPureAlgorithmAndExactEncoding()
+    {
+        static Byte[] Encode(String oid, Int32 size, Boolean includeNull = false, Int32 unusedBits = 0)
+        {
+            var writer = new System.Formats.Asn1.AsnWriter(System.Formats.Asn1.AsnEncodingRules.DER);
+            using (writer.PushSequence())
+            {
+                using (writer.PushSequence())
+                {
+                    writer.WriteObjectIdentifier(oid);
+                    if (includeNull)
+                        writer.WriteNull();
+                }
+                writer.WriteBitString(new Byte[size], unusedBits);
+            }
+            return writer.Encode();
+        }
+
+        const String sha2_128f = "2.16.840.1.101.3.4.3.21";
+        foreach (var invalid in new[]
+        {
+            Encode(sha2_128f, 31),
+            Encode(sha2_128f, 32, includeNull: true),
+            Encode(sha2_128f, 32, unusedBits: 1),
+            Encode("2.16.840.1.101.3.4.3.36", 32) // HashSLH-DSA
+        })
+            Assert.Throws<CryptographicException>(() =>
+                DCCSlhDsaKey.ImportSubjectPublicKeyInfo(invalid, SlhDsaSignatureProvider.Portable).Dispose());
+    }
+
     [TestCaseSource(nameof(AllCompositeAlgorithms))]
     public void PortableComposite_RoundTripsWithAutomaticProvider(CompositeMLDsaAlgorithm algorithm)
     {

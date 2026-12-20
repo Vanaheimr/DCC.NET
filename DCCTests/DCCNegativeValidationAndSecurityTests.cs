@@ -401,16 +401,14 @@ public sealed class DCCNegativeValidationAndSecurityTests
     }
 
     [Test]
-    public void PostQuantumSlhDsa_Fips205_SignsAndVerifiesUnderRequirePostQuantumWhenSupported()
+    public void PostQuantumSlhDsa_Fips205_SignsAndVerifiesUnderRequirePostQuantum()
     {
-        Assume.That(SlhDsa.IsSupported, Is.True, "NIST FIPS 205 SLH-DSA requires OS PQC support.");
-
         var dcc            = DigitalCalibrationCertificate.Parse(LoadMinimalClone(), validateSchema: true);
-        using var slhKey   = SlhDsa.GenerateKey(SlhDsaAlgorithm.SlhDsaSha2_128f);
+        using var slhKey   = DCCSlhDsaKey.GenerateKey(SlhDsaAlgorithm.SlhDsaSha2_128f);
         var signedXml      = dcc.SignToXmlString(slhKey, signatureId: "sig-slhdsa-128f");
 
         var explicitCheck  = DCCXmlSignature.Verify(signedXml, slhKey, validateSchema: true, policy: DCCSignaturePolicy.RequirePostQuantum);
-        var embeddedCheck  = DCCXmlSignature.Verify(signedXml, validateSchema: true, policy: DCCSignaturePolicy.RequirePostQuantum);
+        var embeddedCheck  = DCCSlhDsaKey.VerifyEmbedded(signedXml, validateSchema: true, policy: DCCSignaturePolicy.RequirePostQuantum);
         var hybridRejected = DCCXmlSignature.Verify(signedXml, slhKey, validateSchema: true, policy: DCCSignaturePolicy.RequireHybrid);
 
         var tamperedXml    = signedXml.Replace("<dcc:content>Text</dcc:content>", "<dcc:content>Tampered</dcc:content>", StringComparison.Ordinal);

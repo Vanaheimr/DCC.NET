@@ -4,10 +4,10 @@
     <AssemblyName>org.GraphDefined.Vanaheimr.DCC.Portable</AssemblyName>
     <RootNamespace>org.GraphDefined.Vanaheimr.DCC</RootNamespace>
     <PackageId>org.GraphDefined.Vanaheimr.DCC.Portable</PackageId>
-    <Description>Optional portable RFC 10073 Composite ML-DSA provider (all 18 profiles) for Vanaheimr DCC.NET.</Description>
+    <Description>Optional portable providers for all 18 RFC 10073 Composite ML-DSA profiles and all 12 pure SLH-DSA variants in Vanaheimr DCC.NET.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageTags>DCC;PTB;PQC;ML-DSA;Composite-ML-DSA;RFC10073;Hybrid-Signatures;XMLDSig</PackageTags>
+    <PackageTags>DCC;PTB;PQC;ML-DSA;Composite-ML-DSA;RFC10073;SLH-DSA;FIPS205;Hybrid-Signatures;XMLDSig</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
