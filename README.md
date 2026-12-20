@@ -20,7 +20,7 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
   - **Ring 2 (`DCCMeasurementResultList`):** `DCCMeasurementResult`, `DCCResult`, `DCCDataBlock`, `DCCQuantity`, recursive multi-dimensional `DCCResultDataList` (`listDimension`), `DCCUncertaintyList` (`DCCRelativeUncertainty` & `DCCFormulaUncertainty`), `DCCFormula` (LaTeX/MathML + parameters/variables/codomain), `DCCMeasurand`, `DCCUsedMethod`, `DCCMeasuringEquipmentList`, and `DCCInfluenceCondition`.
   - **Ring 3 & Ring 4:** `DCCComment` (foreign-namespace XML extensions, e.g. EVSE/OCMF public-key metadata) and `DCCByteData` (`<dcc:document>` Base64 binary attachments such as PDF/HTML reports).
 - **Classical, Post-Quantum (PQC), and Hybrid XMLDSig (`DCCXmlSignature`):**
-  - **Classical:** RSA (`rsa-sha256/384/512`) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
+  - **Classical:** Ed25519, Ed448, RSA (PKCS#1 v1.5 and PSS with SHA-256/384/512) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
   - **Post-Quantum (PQC):** NIST FIPS 204 **ML-DSA** and [HashML-DSA](#hashml-dsa) (44, 65 and 87), plus NIST FIPS 205 **SLH-DSA** and [HashSLH-DSA](#hashslh-dsa). An optional Bouncy Castle provider covers HashML-DSA and both SLH-DSA modes.
   - **Atomic Composite Hybrid** supports the platform's `CompositeMLDsa` algorithms and all 18 RFC 10073 profiles through the optional [portable provider](#portable-composite-ml-dsa).
   - **Dual Parallel Hybrid & Multi-Signature Co-Signing:** Attaches independent Classical + Post-Quantum `<ds:Signature>` blocks via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`), verified under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
@@ -169,6 +169,35 @@ var dualCheck = DCCXmlSignature.Verify(
 ```
 
 ---
+
+### Ed25519, Ed448 and RSA XML signatures
+
+`SignToXmlString(rsa)` defaults to PKCS#1 v1.5 with SHA-256. Pass
+`HashAlgorithmName.SHA256`, `SHA384` or `SHA512` and
+`RSASignaturePadding.Pkcs1` or `Pss` to select one of six profiles.
+[Fixed RSA-PSS methods](https://www.rfc-editor.org/rfc/rfc9231.html#section-2.3.10)
+use MGF1 with the selected hash and a salt the length of its digest.
+The parameterized `rsa-pss` method is unsupported.
+
+```csharp
+using var rsa = RSA.Create(3072);
+var rsaXml = dcc.SignToXmlString(rsa, HashAlgorithmName.SHA384, RSASignaturePadding.Pss);
+var rsaCheck = DCCXmlSignature.Verify(rsaXml, rsa);
+
+using var ed = DCCPortableEdDsa.GenerateKey(DCCEdDsaAlgorithm.Ed448);
+var edXml = dcc.SignToXmlString(ed);
+using var publicKey = DCCPortableEdDsa.ImportSubjectPublicKeyInfo(ed.ExportSubjectPublicKeyInfo());
+var edCheck = DCCXmlSignature.Verify(edXml, publicKey);
+var integrity = DCCPortableEdDsa.VerifyEmbedded(edXml);
+```
+
+The optional `DCC.Portable` package supplies the EdDSA keys.
+[Pure Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc9231.html#section-2.3.12)
+sign canonical `SignedInfo` directly. The document reference uses SHA-256
+for Ed25519 and SHA-512 for Ed448. For dual signatures, use
+`DCCSigningCredential.FromEdDsa(ed)` or `FromRSA(rsa, hash, padding)`.
+Use a separately trusted public key to authenticate the signer.
+`VerifyEmbedded` checks integrity using the document's own key.
 
 ### HashML-DSA
 

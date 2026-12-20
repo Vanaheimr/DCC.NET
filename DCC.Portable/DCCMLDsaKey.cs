@@ -66,6 +66,7 @@ internal static class EmbeddedKeyProviders
 {
     static EmbeddedKeyProviders()
     {
+        DCCXmlSignature.EdDsaImporter = DCCPortableEdDsa.ImportSubjectPublicKeyInfo;
         DCCMcborSignature.RegisterDefaultPortableImporters(CreateMcbor());
     }
 
@@ -78,7 +79,8 @@ internal static class EmbeddedKeyProviders
         => new(bytes => DCCCompositeKey.ImportSubjectPublicKeyInfo(bytes, composite),
                bytes => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(bytes, slh),
                bytes => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(bytes, slh),
-               bytes => DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(bytes, ml));
+               bytes => DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(bytes, ml),
+               DCCPortableEdDsa.ImportSubjectPublicKeyInfo);
 
     internal static DCCMcborSignature.EmbeddedMcborKeyImporters CreateMcbor(
         CompositeSignatureProvider composite = CompositeSignatureProvider.Auto,

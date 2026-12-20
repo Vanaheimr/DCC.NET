@@ -14,7 +14,7 @@ namespace org.GraphDefined.Vanaheimr.DCC;
 /// </summary>
 public enum DCCSignatureFamily : Byte
 {
-    /// <summary>Classical public-key cryptography (RSA or ECDSA).</summary>
+    /// <summary>Classical public-key cryptography (RSA, ECDSA or EdDSA).</summary>
     Classical = 0,
 
     /// <summary>Pure Post-Quantum Cryptography (NIST FIPS 204 ML-DSA or NIST FIPS 205 SLH-DSA).</summary>
@@ -61,7 +61,7 @@ public sealed record DCCSingleSignatureInfo(
 
 /// <summary>
 /// Represents the outcome of verifying one or more W3C XML Digital Signatures (<c>&lt;ds:Signature&gt;</c>)
-/// on a PTB Digital Calibration Certificate across Classical (RSA/ECDSA), PQC (ML-DSA/SLH-DSA), and Hybrid algorithms.
+/// on a PTB Digital Calibration Certificate across Classical (RSA/ECDSA/EdDSA), PQC (ML-DSA/SLH-DSA), and Hybrid algorithms.
 /// </summary>
 public sealed record DCCSignatureVerificationResult
 {
@@ -115,7 +115,7 @@ public sealed record DCCSignatureVerificationResult
 
 /// <summary>
 /// Wraps any asymmetric signing or verification key supported by <see cref="DCCXmlSignature"/>:
-/// Classical (<see cref="RSA"/>, <see cref="ECDsa"/>), Post-Quantum (<see cref="MLDsa"/>, <see cref="SlhDsa"/>),
+/// Classical (<see cref="RSA"/>, <see cref="ECDsa"/>, <see cref="DCCEdDsaKey"/>), Post-Quantum (<see cref="MLDsa"/>, <see cref="SlhDsa"/>),
 /// Atomic Hybrid (<see cref="CompositeMLDsa"/>), or an <see cref="X509Certificate2"/> carrying any of those keys.
 /// </summary>
 public sealed class DCCSigningCredential : IDisposable
@@ -169,7 +169,7 @@ public sealed class DCCSigningCredential : IDisposable
 
     /// <summary>
     /// Creates a signing credential from an <see cref="RSA"/> private key with explicit hash algorithm (<c>SHA256/384/512</c>)
-    /// and padding (<see cref="RSASignaturePadding.Pkcs1"/> for COSE <c>-257..-259</c> / XMLDSig, or <see cref="RSASignaturePadding.Pss"/> for COSE <c>-37..-39</c>).
+    /// and padding (<see cref="RSASignaturePadding.Pkcs1"/> for COSE <c>-257..-259</c> / XMLDSig, or <see cref="RSASignaturePadding.Pss"/> for COSE <c>-37..-39</c> / XMLDSig MGF1).
     /// </summary>
     public static DCCSigningCredential FromRSA(RSA                 key,
                                                HashAlgorithmName   hashAlgorithm,
@@ -204,7 +204,7 @@ public sealed class DCCSigningCredential : IDisposable
         return new(null, key, null, null, null, certificate, signatureId, ownsKey: false);
     }
 
-    /// <summary>Creates an EdDSA (<c>Ed25519</c> / <c>Ed448</c>, COSE <c>alg = -8</c>) signing credential for <see cref="DCCMcborSignature"/>.</summary>
+    /// <summary>Creates an EdDSA (<c>Ed25519</c> / <c>Ed448</c>, COSE <c>alg = -8</c>) signing credential for XMLDSig and mCBOR-DCC.</summary>
     public static DCCSigningCredential FromEdDsa(DCCEdDsaKey key, X509Certificate2? certificate = null, String? signatureId = null)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -290,7 +290,7 @@ public sealed class DCCSigningCredential : IDisposable
 }
 
 /// <summary>
-/// Wraps a trusted verification public key (<see cref="RSA"/>, <see cref="ECDsa"/>, <see cref="MLDsa"/>,
+/// Wraps a trusted verification public key (<see cref="RSA"/>, <see cref="ECDsa"/>, <see cref="DCCEdDsaKey"/>, <see cref="MLDsa"/>,
 /// <see cref="SlhDsa"/>, <see cref="CompositeMLDsa"/>, or <see cref="X509Certificate2"/>).
 /// </summary>
 public sealed class DCCVerificationKey : IDisposable
@@ -357,6 +357,13 @@ public sealed class DCCVerificationKey : IDisposable
     {
         ArgumentNullException.ThrowIfNull(certificate);
 
+        if (certificate.PublicKey.Oid.Value is DCCEdDsaKey.Ed25519Oid or DCCEdDsaKey.Ed448Oid)
+        {
+            var import = DCCXmlSignature.EdDsaImporter ??
+                         throw new CryptographicException("EdDSA certificate verification requires DCC.Portable.");
+            return WrapEdDsa(import(certificate.PublicKey.ExportSubjectPublicKeyInfo()), ownsKey: true);
+        }
+
         if (certificate.GetCompositeMLDsaPublicKey() is { } comp)
             return new(null, null, null, null, comp, ownsKey: true);
 
@@ -406,6 +413,38 @@ public static class DCCSignatureAlgorithms
     public const String RsaSha384 = W3CMore2001 + "rsa-sha384";
     /// <summary>RSA-SHA512 (<c>http://www.w3.org/2001/04/xmldsig-more#rsa-sha512</c>).</summary>
     public const String RsaSha512 = W3CMore2001 + "rsa-sha512";
+
+    private const String W3CMore2007 = "http://www.w3.org/2007/05/xmldsig-more#";
+    /// <summary>RSA-PSS with SHA-256, MGF1-SHA256 and a 32-byte salt.</summary>
+    public const String RsaPssSha256 = W3CMore2007 + "sha256-rsa-MGF1";
+    /// <summary>RSA-PSS with SHA-384, MGF1-SHA384 and a 48-byte salt.</summary>
+    public const String RsaPssSha384 = W3CMore2007 + "sha384-rsa-MGF1";
+    /// <summary>RSA-PSS with SHA-512, MGF1-SHA512 and a 64-byte salt.</summary>
+    public const String RsaPssSha512 = W3CMore2007 + "sha512-rsa-MGF1";
+
+    internal static readonly (String Uri, HashAlgorithmName Hash, RSASignaturePadding Padding, String Digest)[] RsaMappings =
+    [
+        (RsaSha256,    HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1, SignedXml.XmlDsigSHA256Url),
+        (RsaSha384,    HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1, SignedXml.XmlDsigSHA384Url),
+        (RsaSha512,    HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1, SignedXml.XmlDsigSHA512Url),
+        (RsaPssSha256, HashAlgorithmName.SHA256, RSASignaturePadding.Pss,   SignedXml.XmlDsigSHA256Url),
+        (RsaPssSha384, HashAlgorithmName.SHA384, RSASignaturePadding.Pss,   SignedXml.XmlDsigSHA384Url),
+        (RsaPssSha512, HashAlgorithmName.SHA512, RSASignaturePadding.Pss,   SignedXml.XmlDsigSHA512Url)
+    ];
+
+    internal static Boolean IsRsa(String uri) => RsaMappings.Any(m => m.Uri == uri);
+
+    /// <summary>Pure Ed25519 over canonical SignedInfo, RFC 9231.</summary>
+    public const String Ed25519 = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed25519";
+    /// <summary>Pure Ed448 over canonical SignedInfo, RFC 9231.</summary>
+    public const String Ed448 = "http://www.w3.org/2021/04/xmldsig-more#eddsa-ed448";
+
+    internal static String GetUri(DCCEdDsaAlgorithm algorithm) => algorithm switch
+    {
+        DCCEdDsaAlgorithm.Ed25519 => Ed25519,
+        DCCEdDsaAlgorithm.Ed448   => Ed448,
+        _                         => throw new ArgumentOutOfRangeException(nameof(algorithm))
+    };
 
     // Classical ECDSA (IEEE P1363 r||s per W3C XMLDSig 1.1)
     /// <summary>ECDSA-SHA256 (<c>http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256</c>).</summary>
@@ -471,7 +510,7 @@ public static class DCCSignatureAlgorithms
             return false;
 
         var u = algorithmUri.Trim();
-        if (u is RsaSha256 or RsaSha384 or RsaSha512 or EcdsaSha256 or EcdsaSha384 or EcdsaSha512)
+        if (IsRsa(u) || u is Ed25519 or Ed448 or EcdsaSha256 or EcdsaSha384 or EcdsaSha512)
         {
             family = DCCSignatureFamily.Classical;
             return true;
@@ -524,7 +563,7 @@ public static class DCCSignatureAlgorithms
 /// Provides W3C Enveloped XML Digital Signature (<c>http://www.w3.org/2000/09/xmldsig#</c>, Exclusive C14N)
 /// creation, multi-signature co-signing, and verification for PTB Digital Calibration Certificates (DCC v3.4.0) across:
 /// <list type="bullet">
-///   <item><description><b>Classical:</b> RSA (<c>RSA-SHA256/384/512</c>) and ECDSA (<c>ECDSA-SHA256/384/512</c>, NIST &amp; BSI Brainpool curves)</description></item>
+///   <item><description><b>Classical:</b> RSA (PKCS#1 v1.5 and PSS with SHA-256/384/512), Ed25519, Ed448 and ECDSA (<c>ECDSA-SHA256/384/512</c>, NIST &amp; BSI Brainpool curves)</description></item>
 ///   <item><description><b>Post-Quantum (PQC):</b> NIST FIPS 204 <see cref="MLDsa"/> (<c>ML-DSA-44/65/87</c>) and <see cref="DCCHashMLDsaKey"/>, NIST FIPS 205 <see cref="SlhDsa"/> and <see cref="DCCHashSlhDsaKey"/></description></item>
 ///   <item><description><b>Atomic Hybrid:</b> IETF LAMPS <see cref="CompositeMLDsa"/> (e.g. <c>MLDsa65WithECDsaP256</c>, <c>MLDsa65WithRSA3072Pss</c>)</description></item>
 ///   <item><description><b>Dual Parallel Hybrid / Co-Signing:</b> Combining independent Classical and PQC <c>&lt;ds:Signature&gt;</c> blocks via W3C XPath Filter 2.0</description></item>
@@ -564,6 +603,30 @@ public static class DCCXmlSignature
                                          Boolean                   allowCoSignatures = false)
     {
         using var cred = DCCSigningCredential.FromRSA(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC with RSA PKCS#1 v1.5 or fixed-parameter RSA-PSS and SHA-256, SHA-384 or SHA-512.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         RSA                       signingKey,
+                                         HashAlgorithmName         hashAlgorithm,
+                                         RSASignaturePadding       padding,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromRSA(signingKey, hashAlgorithm, padding, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC with pure Ed25519 or Ed448.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         DCCEdDsaKey               signingKey,
+                                         X509Certificate2?         certificate       = null,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromEdDsa(signingKey, certificate, signatureId);
         return SignToXmlString(dccDocument, cred, allowCoSignatures);
     }
 
@@ -725,6 +788,16 @@ public static class DCCXmlSignature
         return Verify(signedXmlText, vk, validateSchema, policy);
     }
 
+    /// <summary>Verifies a signed DCC using a trusted Ed25519 or Ed448 public key.</summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        DCCEdDsaKey        trustedEdDsaKey,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequireAllPresentValid)
+    {
+        using var vk = DCCVerificationKey.FromEdDsa(trustedEdDsaKey);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
     /// <summary>
     /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted Post-Quantum <see cref="MLDsa"/> public key.
     /// </summary>
@@ -810,13 +883,18 @@ public static class DCCXmlSignature
                       new(CompositeMLDsa.ImportSubjectPublicKeyInfo,
                           SlhDsa.ImportSubjectPublicKeyInfo,
                           DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo,
-                          DCCHashMLDsaKey.ImportSubjectPublicKeyInfo));
+                          DCCHashMLDsaKey.ImportSubjectPublicKeyInfo,
+                          EdDsaImporter));
+
+    // DCC.Portable registers this importer on first use, just as for mCBOR-DCC.
+    internal static Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>? EdDsaImporter { get; set; }
 
     internal readonly record struct EmbeddedKeyImporters(
         Func<Byte[], CompositeMLDsa>                  Composite,
         Func<Byte[], SlhDsa>                          SlhDsa,
         Func<ReadOnlyMemory<Byte>, DCCHashSlhDsaKey> HashSlhDsa,
-        Func<ReadOnlyMemory<Byte>, DCCHashMLDsaKey>  HashMLDsa);
+        Func<ReadOnlyMemory<Byte>, DCCHashMLDsaKey>  HashMLDsa,
+        Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>?     EdDsa);
 
     internal static DCCSignatureVerificationResult VerifyCore(String                           signedXmlText,
                                                               IEnumerable<DCCVerificationKey>? trustedKeys,
@@ -957,6 +1035,13 @@ public static class DCCXmlSignature
         {
             return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, null,
                 $"Signature #{sigIndex + 1}: missing SignedInfo or SignatureValue.");
+        }
+
+        if ((DCCSignatureAlgorithms.IsRsa(sigAlgUri) || sigAlgUri is DCCSignatureAlgorithms.Ed25519 or DCCSignatureAlgorithms.Ed448) &&
+            (sigMethodEl!.SelectSingleNode("*") is not null || !String.IsNullOrWhiteSpace(sigMethodEl.InnerText)))
+        {
+            return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, null,
+                $"Signature #{sigIndex + 1}: fixed SignatureMethod '{sigAlgUri}' does not accept parameters.");
         }
 
         if (c14nMethod is not (SignedXml.XmlDsigExcC14NTransformUrl or SignedXml.XmlDsigExcC14NWithCommentsTransformUrl or SignedXml.XmlDsigC14NTransformUrl or SignedXml.XmlDsigC14NWithCommentsTransformUrl))
@@ -1245,6 +1330,7 @@ public static class DCCXmlSignature
         // W3C XMLDSig 1.1 <dsig11:DEREncodedKeyValue> carrying RFC 5280 / RFC 9881 SubjectPublicKeyInfo (SPKI) DER
         Byte[] spkiBytes = credential switch
         {
+            { EdDsaKey:     not null } => credential.EdDsaKey.ExportSubjectPublicKeyInfo(),
             { EcdsaKey:     not null } => credential.EcdsaKey.ExportSubjectPublicKeyInfo(),
             { MLDsaKey:     not null } => credential.MLDsaKey.ExportSubjectPublicKeyInfo(),
             { PreHashKey:   not null } => credential.PreHashKey.ExportSubjectPublicKeyInfo(),
@@ -1263,16 +1349,14 @@ public static class DCCXmlSignature
     {
         if (credential.RsaKey is not null)
         {
-            if (credential.RsaPadding != RSASignaturePadding.Pkcs1)
-                throw new NotSupportedException("RSASSA-PSS credentials are supported for mCBOR COSE_Sign (-37/-38/-39); W3C XMLDSig requires PKCS#1 v1.5.");
-
-            return credential.RsaHashAlgorithm.Name switch
-            {
-                "SHA384" => (DCCSignatureAlgorithms.RsaSha384, Sha384DigestUri),
-                "SHA512" => (DCCSignatureAlgorithms.RsaSha512, Sha512DigestUri),
-                _        => (DCCSignatureAlgorithms.RsaSha256, Sha256DigestUri)
-            };
+            var method = DCCSignatureAlgorithms.RsaMappings.Single(m =>
+                m.Hash == credential.RsaHashAlgorithm && m.Padding == credential.RsaPadding);
+            return (method.Uri, method.Digest);
         }
+
+        if (credential.EdDsaKey is { } ed)
+            return (DCCSignatureAlgorithms.GetUri(ed.Algorithm),
+                    ed.Algorithm == DCCEdDsaAlgorithm.Ed25519 ? Sha256DigestUri : Sha512DigestUri);
 
         if (credential.EcdsaKey is { } ec)
         {
@@ -1305,14 +1389,14 @@ public static class DCCXmlSignature
     private static Byte[] ComputeRawSignature(DCCSigningCredential credential, String sigAlgUri, Byte[] canonicalSignedInfo)
     {
         if (credential.RsaKey is { } rsa)
-        {
-            var hashAlg = GetHashAlgorithmNameForSignatureUri(sigAlgUri);
-            return rsa.SignData(canonicalSignedInfo, hashAlg, RSASignaturePadding.Pkcs1);
-        }
+            return rsa.SignData(canonicalSignedInfo, credential.RsaHashAlgorithm, credential.RsaPadding);
+
+        if (credential.EdDsaKey is { } ed)
+            return ed.SignData(canonicalSignedInfo);
 
         if (credential.EcdsaKey is { } ec)
         {
-            var hashAlg = GetHashAlgorithmNameForSignatureUri(sigAlgUri);
+            var hashAlg = GetEcdsaHashAlgorithm(sigAlgUri);
             return ec.SignData(canonicalSignedInfo, hashAlg, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
@@ -1336,16 +1420,20 @@ public static class DCCXmlSignature
                                                      Byte[]             canonicalSignedInfo,
                                                      Byte[]             signatureBytes)
     {
-        if (sigAlgUri is DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.RsaSha512)
+        if (key.RsaKey is { } rsa)
         {
-            if (key.RsaKey is null) return false;
-            return key.RsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetHashAlgorithmNameForSignatureUri(sigAlgUri), RSASignaturePadding.Pkcs1);
+            var method = DCCSignatureAlgorithms.RsaMappings.FirstOrDefault(m => m.Uri == sigAlgUri);
+            return method.Uri is not null && rsa.VerifyData(canonicalSignedInfo, signatureBytes, method.Hash, method.Padding);
         }
+
+        if (key.EdDsaKey is { } ed)
+            return DCCSignatureAlgorithms.GetUri(ed.Algorithm) == sigAlgUri &&
+                   ed.VerifyData(canonicalSignedInfo, signatureBytes);
 
         if (sigAlgUri is DCCSignatureAlgorithms.EcdsaSha256 or DCCSignatureAlgorithms.EcdsaSha384 or DCCSignatureAlgorithms.EcdsaSha512)
         {
             if (key.EcdsaKey is null) return false;
-            return key.EcdsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetHashAlgorithmNameForSignatureUri(sigAlgUri), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return key.EcdsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetEcdsaHashAlgorithm(sigAlgUri), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         if (sigAlgUri is DCCSignatureAlgorithms.MLDsa44 or DCCSignatureAlgorithms.MLDsa65 or DCCSignatureAlgorithms.MLDsa87)
@@ -1402,15 +1490,21 @@ public static class DCCXmlSignature
         verificationKey = null;
 
         // 1. Check <ds:KeyValue><ds:RSAKeyValue>
-        if (sigEl.SelectSingleNode("ds:KeyInfo/ds:KeyValue", nsMgr) is XmlElement kvEl &&
+        if (DCCSignatureAlgorithms.IsRsa(sigAlgUri) &&
+            sigEl.SelectSingleNode("ds:KeyInfo/ds:KeyValue", nsMgr) is XmlElement kvEl &&
             kvEl.SelectSingleNode("ds:RSAKeyValue", nsMgr) is not null)
         {
             var rsaKv = new RSAKeyValue();
-            rsaKv.LoadXml(kvEl);
-            if (rsaKv.Key is not null)
+            try
             {
+                rsaKv.LoadXml(kvEl);
                 verificationKey = DCCVerificationKey.CreateOwned(rsa: rsaKv.Key);
                 return true;
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or CryptographicException)
+            {
+                rsaKv.Key?.Dispose();
+                return false;
             }
         }
 
@@ -1468,12 +1562,28 @@ public static class DCCXmlSignature
                     return true;
                 }
 
-                if (sigAlgUri is DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.RsaSha512)
+                if (sigAlgUri is DCCSignatureAlgorithms.Ed25519 or DCCSignatureAlgorithms.Ed448 && importers.EdDsa is { } import)
+                {
+                    verificationKey = DCCVerificationKey.WrapEdDsa(import(spki), ownsKey: true);
+                    return true;
+                }
+
+                if (DCCSignatureAlgorithms.IsRsa(sigAlgUri))
                 {
                     var rsa = RSA.Create();
-                    rsa.ImportSubjectPublicKeyInfo(spki, out _);
-                    verificationKey = DCCVerificationKey.CreateOwned(rsa: rsa);
-                    return true;
+                    try
+                    {
+                        rsa.ImportSubjectPublicKeyInfo(spki, out var read);
+                        if (read != spki.Length)
+                            throw new CryptographicException("Trailing data in RSA SubjectPublicKeyInfo.");
+                        verificationKey = DCCVerificationKey.CreateOwned(rsa: rsa);
+                        return true;
+                    }
+                    catch
+                    {
+                        rsa.Dispose();
+                        throw;
+                    }
                 }
             }
             catch (CryptographicException)
@@ -1547,11 +1657,11 @@ public static class DCCXmlSignature
         _               => throw new NotSupportedException($"Unsupported XMLDSig DigestMethod '{digestAlgUri}'.")
     };
 
-    private static HashAlgorithmName GetHashAlgorithmNameForSignatureUri(String sigAlgUri) => sigAlgUri switch
+    private static HashAlgorithmName GetEcdsaHashAlgorithm(String sigAlgUri) => sigAlgUri switch
     {
-        DCCSignatureAlgorithms.RsaSha256 or DCCSignatureAlgorithms.EcdsaSha256 => HashAlgorithmName.SHA256,
-        DCCSignatureAlgorithms.RsaSha384 or DCCSignatureAlgorithms.EcdsaSha384 => HashAlgorithmName.SHA384,
-        DCCSignatureAlgorithms.RsaSha512 or DCCSignatureAlgorithms.EcdsaSha512 => HashAlgorithmName.SHA512,
+        DCCSignatureAlgorithms.EcdsaSha256 => HashAlgorithmName.SHA256,
+        DCCSignatureAlgorithms.EcdsaSha384 => HashAlgorithmName.SHA384,
+        DCCSignatureAlgorithms.EcdsaSha512 => HashAlgorithmName.SHA512,
         _ => throw new NotSupportedException($"No classical hash mapping for '{sigAlgUri}'.")
     };
 

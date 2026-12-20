@@ -18,7 +18,7 @@ public enum DCCEdDsaAlgorithm : Byte
 
 /// <summary>
 /// Abstract Edwards-curve Digital Signature Algorithm (<c>Ed25519</c> / <c>Ed448</c>, COSE <c>alg = -8</c>) key
-/// for signing and verifying <c>mCBOR-DCC</c> (<c>COSE_Sign</c>) documents without adding third-party dependencies to core <c>DCC</c>.
+/// for signing and verifying XMLDSig and <c>mCBOR-DCC</c> (<c>COSE_Sign</c>) documents without adding third-party dependencies to core <c>DCC</c>.
 /// Concrete portable implementations are provided in <c>org.GraphDefined.Vanaheimr.DCC.Portable</c>.
 /// </summary>
 public abstract class DCCEdDsaKey : IDisposable

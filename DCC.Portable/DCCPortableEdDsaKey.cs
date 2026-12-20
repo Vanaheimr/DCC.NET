@@ -12,7 +12,7 @@ namespace org.GraphDefined.Vanaheimr.DCC;
 
 /// <summary>
 /// Portable RFC 8032 / RFC 8410 Edwards-curve (<c>Ed25519</c> and <c>Ed448</c>, COSE <c>alg = -8</c>) key factory
-/// and <c>mCBOR-DCC</c> embedded-key verifier backed by BouncyCastle.
+/// and XMLDSig / <c>mCBOR-DCC</c> embedded-key verifier backed by BouncyCastle.
 /// </summary>
 public static class DCCPortableEdDsa
 {
@@ -103,6 +103,12 @@ public static class DCCPortableEdDsa
             throw new CryptographicException("Invalid RFC 8410 EdDSA PKCS#8 private key.", ex);
         }
     }
+
+    /// <summary>Checks XMLDSig integrity with embedded keys. Use a trusted key to authenticate the signer.</summary>
+    public static DCCSignatureVerificationResult VerifyEmbedded(String signedXmlText,
+                                                                Boolean validateSchema = true,
+                                                                DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
+        => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy, EmbeddedKeyProviders.Create());
 
     /// <summary>
     /// Verifies a signed <c>mCBOR-DCC</c> (<c>COSE_Sign</c>, Tag <c>98</c>) envelope using embedded <c>"spki"</c> / <c>x5chain</c>

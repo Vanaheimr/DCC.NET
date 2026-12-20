@@ -279,6 +279,22 @@ public sealed partial record DigitalCalibrationCertificate
                                   Boolean           allowCoSignatures = false)
         => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, certificate, signatureId, allowCoSignatures);
 
+    /// <summary>Signs this DCC with RSA PKCS#1 v1.5 or fixed-parameter RSA-PSS and SHA-256, SHA-384 or SHA-512.</summary>
+    public String SignToXmlString(RSA                 signingKey,
+                                  HashAlgorithmName   hashAlgorithm,
+                                  RSASignaturePadding padding,
+                                  X509Certificate2?   certificate       = null,
+                                  String?             signatureId       = null,
+                                  Boolean             allowCoSignatures = false)
+        => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, hashAlgorithm, padding, certificate, signatureId, allowCoSignatures);
+
+    /// <summary>Signs this DCC with pure Ed25519 or Ed448.</summary>
+    public String SignToXmlString(DCCEdDsaKey       signingKey,
+                                  X509Certificate2? certificate       = null,
+                                  String?           signatureId       = null,
+                                  Boolean           allowCoSignatures = false)
+        => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, certificate, signatureId, allowCoSignatures);
+
     /// <summary>
     /// Signs this certificate using W3C Enveloped XMLDSig (ECDSA-SHA256/384/512, IEEE P1363 format) and returns the signed UTF-8 XML string.
     /// </summary>
