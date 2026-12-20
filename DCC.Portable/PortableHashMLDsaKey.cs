@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
-using Org.BouncyCastle.Crypto.Generators;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
-using Org.BouncyCastle.Security;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
@@ -10,12 +8,14 @@ internal sealed class PortableHashMLDsaKey : DCCHashMLDsaKey
 {
     private readonly MLDsaPublicKeyParameters publicKey;
     private MLDsaPrivateKeyParameters? privateKey;
+    private Byte[]? privateSeed;
 
     private PortableHashMLDsaKey(Profile profile, MLDsaPublicKeyParameters publicKey,
-                                  MLDsaPrivateKeyParameters? privateKey = null) : base(profile)
+                                  MLDsaPrivateKeyParameters? privateKey = null, Byte[]? seed = null) : base(profile)
     {
         this.publicKey  = publicKey;
         this.privateKey = privateKey;
+        privateSeed = seed;
     }
 
     private static MLDsaParameters ForProfile(Profile profile) => profile.Oid switch
@@ -29,10 +29,22 @@ internal sealed class PortableHashMLDsaKey : DCCHashMLDsaKey
     internal static PortableHashMLDsaKey Generate(MLDsaAlgorithm algorithm)
     {
         var profile = Resolve(algorithm);
-        var generator = new MLDsaKeyPairGenerator();
-        generator.Init(new MLDsaKeyGenerationParameters(new SecureRandom(), ForProfile(profile)));
-        var pair = generator.GenerateKeyPair();
-        return new(profile, (MLDsaPublicKeyParameters) pair.Public, (MLDsaPrivateKeyParameters) pair.Private);
+        return FromSeed(profile, RandomNumberGenerator.GetBytes(algorithm.PrivateSeedSizeInBytes));
+    }
+
+    // Bouncy Castle may retain the supplied seed. Keep an owned copy until disposal.
+    internal static PortableHashMLDsaKey FromSeed(Profile profile, Byte[] owned)
+    {
+        try
+        {
+            var key = MLDsaPrivateKeyParameters.FromSeed(ForProfile(profile), owned);
+            return new(profile, key.GetPublicKey(), key, owned);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(owned);
+            throw;
+        }
     }
 
     internal static PortableHashMLDsaKey Import(ReadOnlyMemory<Byte> source)
@@ -58,9 +70,17 @@ internal sealed class PortableHashMLDsaKey : DCCHashMLDsaKey
 
     internal override Byte[] ExportPublicKeyCore() => publicKey.GetEncoded();
 
+    internal override Byte[] ExportPrivateKeyCore()
+        => privateSeed?.ToArray() ?? throw new CryptographicException("A private key is required.");
+
     protected override void Dispose(Boolean disposing)
     {
         if (disposing)
+        {
             privateKey = null;
+            if (privateSeed is not null)
+                CryptographicOperations.ZeroMemory(privateSeed);
+            privateSeed = null;
+        }
     }
 }

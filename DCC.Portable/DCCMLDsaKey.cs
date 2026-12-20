@@ -17,7 +17,7 @@ public enum MLDsaSignatureProvider
 
 
 /// <summary>Creates HashML-DSA keys for the standard DCC signing and verification APIs.</summary>
-public static class DCCMLDsaKey
+public static partial class DCCMLDsaKey
 {
     /// <summary>Selects a provider before key generation or import. Operation failures are never retried.</summary>
     public static MLDsaSignatureProvider ResolveProvider(MLDsaSignatureProvider provider = MLDsaSignatureProvider.Auto)

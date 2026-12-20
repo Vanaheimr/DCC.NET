@@ -46,6 +46,12 @@ internal sealed class PortableHashSlhDsaKey : DCCHashSlhDsaKey
         return new(profile, (SlhDsaPublicKeyParameters) pair.Public, (SlhDsaPrivateKeyParameters) pair.Private);
     }
 
+    internal static PortableHashSlhDsaKey ImportPrivate(Profile profile, ReadOnlySpan<Byte> source)
+    {
+        var key = PortableSlhDsaKey.DecodePrivate(ForProfile(profile), source);
+        return new(profile, key.GetPublicKey(), key);
+    }
+
     internal static PortableHashSlhDsaKey Import(ReadOnlyMemory<Byte> source)
     {
         var (profile, raw) = Decode(source);
@@ -68,6 +74,9 @@ internal sealed class PortableHashSlhDsaKey : DCCHashSlhDsaKey
         => CreateSigner(publicKey, data, context).VerifySignature(signature.ToArray());
 
     internal override Byte[] ExportPublicKeyCore() => publicKey.GetEncoded();
+
+    internal override Byte[] ExportPrivateKeyCore()
+        => privateKey?.GetEncoded() ?? throw new CryptographicException("A private key is required.");
 
     protected override void Dispose(Boolean disposing)
     {

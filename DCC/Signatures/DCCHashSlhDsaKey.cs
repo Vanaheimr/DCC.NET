@@ -54,11 +54,50 @@ public abstract class DCCHashSlhDsaKey : DCCPreHashKey
     public static DCCHashSlhDsaKey GenerateKey(SlhDsaAlgorithm algorithm)
         => new PlatformKey(Resolve(algorithm), SlhDsa.GenerateKey(algorithm));
 
+    internal static Profile ForOid(String oid)
+        => Array.Find(Profiles, p => p.Oid == oid)
+           ?? throw new CryptographicException("Expected a HashSLH-DSA algorithm identifier.");
+
+    /// <summary>Imports the raw private key for the specified HashSLH-DSA parameter set.</summary>
+    public static DCCHashSlhDsaKey ImportRawPrivateKey(SlhDsaAlgorithm algorithm, ReadOnlySpan<Byte> source)
+    {
+        var profile = Resolve(algorithm);
+        if (source.Length != algorithm.PrivateKeySizeInBytes)
+            throw new CryptographicException("Invalid HashSLH-DSA private key size.");
+        return new PlatformKey(profile, SlhDsa.ImportSlhDsaPrivateKey(algorithm, source));
+    }
+
+    private static DCCHashSlhDsaKey ImportPayload(String oid, ReadOnlySpan<Byte> payload)
+        => ImportRawPrivateKey(ForOid(oid).Algorithm, payload);
+
+    /// <summary>Imports one HashSLH-DSA PKCS#8 private key.</summary>
+    public static DCCHashSlhDsaKey ImportPkcs8PrivateKey(ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Import<DCCHashSlhDsaKey>(source, ImportPayload);
+
+    /// <summary>Imports one PRIVATE KEY PEM block.</summary>
+    public static DCCHashSlhDsaKey ImportFromPem(ReadOnlySpan<Char> pem)
+        => PrivateKeyEncoding.ImportPem<DCCHashSlhDsaKey>(pem, ImportPayload);
+
+    /// <summary>Decrypts and imports one PKCS#8 private key using a character password.</summary>
+    public static DCCHashSlhDsaKey ImportEncryptedPkcs8PrivateKey(ReadOnlySpan<Char> password, ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Decrypt<DCCHashSlhDsaKey>(password, source, ImportPayload);
+
+    /// <summary>Imports one ENCRYPTED PRIVATE KEY PEM block using a character password.</summary>
+    public static DCCHashSlhDsaKey ImportFromEncryptedPem(ReadOnlySpan<Char> pem, ReadOnlySpan<Char> password)
+        => ImportEncryptedPkcs8PrivateKey(password, PrivateKeyEncoding.EncryptedPem(pem));
+
+    /// <summary>Decrypts and imports one PKCS#8 private key using a byte password.</summary>
+    public static DCCHashSlhDsaKey ImportEncryptedPkcs8PrivateKey(ReadOnlySpan<Byte> passwordBytes, ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Decrypt<DCCHashSlhDsaKey>(passwordBytes, source, ImportPayload);
+
+    /// <summary>Imports one ENCRYPTED PRIVATE KEY PEM block using a byte password.</summary>
+    public static DCCHashSlhDsaKey ImportFromEncryptedPem(ReadOnlySpan<Char> pem, ReadOnlySpan<Byte> passwordBytes)
+        => ImportEncryptedPkcs8PrivateKey(passwordBytes, PrivateKeyEncoding.EncryptedPem(pem));
+
     internal static (Profile Profile, Byte[] PublicKey) Decode(ReadOnlyMemory<Byte> source)
     {
         var (oid, raw) = ReadSpki(source);
-        var profile = Array.Find(Profiles, p => p.Oid == oid)
-                      ?? throw new CryptographicException("Expected a HashSLH-DSA public key.");
+        var profile = ForOid(oid);
         if (raw.Length != profile.Algorithm.PublicKeySizeInBytes)
             throw new CryptographicException("Invalid HashSLH-DSA public key size.");
         return (profile, raw);
@@ -91,6 +130,8 @@ public abstract class DCCHashSlhDsaKey : DCCPreHashKey
 
         internal override Boolean VerifyCore(ReadOnlySpan<Byte> data, ReadOnlySpan<Byte> signature, ReadOnlySpan<Byte> context)
             => key.VerifyPreHash(Prehash(data), signature, Parameters.DigestOid, context);
+
+        internal override Byte[] ExportPrivateKeyCore() => key.ExportSlhDsaPrivateKey();
 
         internal override Byte[] ExportPublicKeyCore() => key.ExportSlhDsaPublicKey();
 

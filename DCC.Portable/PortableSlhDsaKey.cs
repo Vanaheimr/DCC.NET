@@ -29,6 +29,13 @@ internal sealed class PortableSlhDsaKey : SlhDsa
         return new(algorithm, (SlhDsaPublicKeyParameters) pair.Public, (SlhDsaPrivateKeyParameters) pair.Private);
     }
 
+    internal static SlhDsaPrivateKeyParameters DecodePrivate(SlhDsaParameters parameters, ReadOnlySpan<Byte> source)
+    {
+        var raw = source.ToArray();
+        try { return SlhDsaPrivateKeyParameters.FromEncoding(parameters, raw); }
+        finally { CryptographicOperations.ZeroMemory(raw); }
+    }
+
     private SlhDsaPrivateKeyParameters SigningKey
         => privateKey ?? throw new CryptographicException("An SLH-DSA private key is required.");
 

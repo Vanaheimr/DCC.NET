@@ -10,7 +10,7 @@ using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
 namespace org.GraphDefined.Vanaheimr.DCC.Tests;
 
 [TestFixture]
-public sealed class DCCSignaturePqcAndHybridTests
+public sealed partial class DCCSignaturePqcAndHybridTests
 {
     private static String MinimalExamplePath
         => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", "minimal_v3.4.0.xml");

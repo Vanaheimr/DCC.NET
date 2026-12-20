@@ -42,11 +42,65 @@ public abstract class DCCHashMLDsaKey : DCCPreHashKey
     public static DCCHashMLDsaKey GenerateKey(MLDsaAlgorithm algorithm)
         => new PlatformKey(Resolve(algorithm), MLDsa.GenerateKey(algorithm));
 
+    internal static Profile ForOid(String oid)
+        => Array.Find(Profiles, p => p.Oid == oid)
+           ?? throw new CryptographicException("Expected a HashML-DSA algorithm identifier.");
+
+    /// <summary>Imports the 32-byte private seed for the specified HashML-DSA parameter set.</summary>
+    public static DCCHashMLDsaKey ImportRawPrivateKey(MLDsaAlgorithm algorithm, ReadOnlySpan<Byte> source)
+    {
+        var profile = Resolve(algorithm);
+        if (source.Length != algorithm.PrivateSeedSizeInBytes)
+            throw new CryptographicException("Invalid HashML-DSA private key size.");
+        return new PlatformKey(profile, MLDsa.ImportMLDsaPrivateSeed(algorithm, source));
+    }
+
+    // The DCC.TS seed-only encoding uses the IMPLICIT [0] choice, 80 20 || seed.
+    internal static ReadOnlySpan<Byte> ReadSeed(ReadOnlySpan<Byte> payload)
+    {
+        if (payload.Length != 34 || payload[0] != 0x80 || payload[1] != 32)
+            throw new CryptographicException("Expected a 32-byte HashML-DSA seed tagged [0].");
+        return payload[2..];
+    }
+
+    internal override Byte[] ExportPrivatePayload()
+    {
+        var seed = ExportRawPrivateKey();
+        try { return [0x80, 32, .. seed]; }
+        finally { CryptographicOperations.ZeroMemory(seed); }
+    }
+
+    private static DCCHashMLDsaKey ImportPayload(String oid, ReadOnlySpan<Byte> payload)
+        => ImportRawPrivateKey(ForOid(oid).Algorithm, ReadSeed(payload));
+
+    /// <summary>Imports one HashML-DSA PKCS#8 private key.</summary>
+    public static DCCHashMLDsaKey ImportPkcs8PrivateKey(ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Import<DCCHashMLDsaKey>(source, ImportPayload);
+
+    /// <summary>Imports one PRIVATE KEY PEM block.</summary>
+    public static DCCHashMLDsaKey ImportFromPem(ReadOnlySpan<Char> pem)
+        => PrivateKeyEncoding.ImportPem<DCCHashMLDsaKey>(pem, ImportPayload);
+
+    /// <summary>Decrypts and imports one PKCS#8 private key using a character password.</summary>
+    public static DCCHashMLDsaKey ImportEncryptedPkcs8PrivateKey(ReadOnlySpan<Char> password, ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Decrypt<DCCHashMLDsaKey>(password, source, ImportPayload);
+
+    /// <summary>Imports one ENCRYPTED PRIVATE KEY PEM block using a character password.</summary>
+    public static DCCHashMLDsaKey ImportFromEncryptedPem(ReadOnlySpan<Char> pem, ReadOnlySpan<Char> password)
+        => ImportEncryptedPkcs8PrivateKey(password, PrivateKeyEncoding.EncryptedPem(pem));
+
+    /// <summary>Decrypts and imports one PKCS#8 private key using a byte password.</summary>
+    public static DCCHashMLDsaKey ImportEncryptedPkcs8PrivateKey(ReadOnlySpan<Byte> passwordBytes, ReadOnlyMemory<Byte> source)
+        => PrivateKeyEncoding.Decrypt<DCCHashMLDsaKey>(passwordBytes, source, ImportPayload);
+
+    /// <summary>Imports one ENCRYPTED PRIVATE KEY PEM block using a byte password.</summary>
+    public static DCCHashMLDsaKey ImportFromEncryptedPem(ReadOnlySpan<Char> pem, ReadOnlySpan<Byte> passwordBytes)
+        => ImportEncryptedPkcs8PrivateKey(passwordBytes, PrivateKeyEncoding.EncryptedPem(pem));
+
     internal static (Profile Profile, Byte[] PublicKey) Decode(ReadOnlyMemory<Byte> source)
     {
         var (oid, raw) = ReadSpki(source);
-        var profile = Array.Find(Profiles, p => p.Oid == oid)
-                      ?? throw new CryptographicException("Expected a HashML-DSA public key.");
+        var profile = ForOid(oid);
         if (raw.Length != profile.Algorithm.PublicKeySizeInBytes)
             throw new CryptographicException("Invalid HashML-DSA public key size.");
         return (profile, raw);
@@ -70,6 +124,8 @@ public abstract class DCCHashMLDsaKey : DCCPreHashKey
 
         internal override Boolean VerifyCore(ReadOnlySpan<Byte> data, ReadOnlySpan<Byte> signature, ReadOnlySpan<Byte> context)
             => key.VerifyPreHash(SHA512.HashData(data), signature, Sha512Oid, context);
+
+        internal override Byte[] ExportPrivateKeyCore() => key.ExportMLDsaPrivateSeed();
 
         internal override Byte[] ExportPublicKeyCore() => key.ExportMLDsaPublicKey();
 

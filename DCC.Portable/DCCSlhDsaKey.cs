@@ -20,7 +20,7 @@ public enum SlhDsaSignatureProvider
 }
 
 /// <summary>Creates SLH-DSA keys for the standard DCC signing and verification APIs.</summary>
-public static class DCCSlhDsaKey
+public static partial class DCCSlhDsaKey
 {
     // Keep pure SLH-DSA and HashSLH-DSA key identifiers separate.
     private sealed record Profile(Alg Algorithm, SlhDsaParameters Parameters, String Oid);

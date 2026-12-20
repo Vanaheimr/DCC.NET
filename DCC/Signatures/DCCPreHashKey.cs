@@ -1,5 +1,6 @@
 using System.Formats.Asn1;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
@@ -73,6 +74,60 @@ public abstract class DCCPreHashKey : IDisposable
         return context.Length <= Byte.MaxValue && signature.Length == signatureSize &&
                VerifyCore(data, signature, context);
     }
+
+    /// <summary>Exports a raw SLH-DSA private key or the 32-byte ML-DSA seed. Clear the result after use.</summary>
+    public Byte[] ExportRawPrivateKey()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return ExportPrivateKeyCore();
+    }
+
+    internal abstract Byte[] ExportPrivateKeyCore();
+
+    internal virtual Byte[] ExportPrivatePayload() => ExportRawPrivateKey();
+
+    private Pkcs8PrivateKeyInfo PrivateInfo(Byte[] payload)
+        => new(new Oid(AlgorithmOid), null, payload, skipCopies: true);
+
+    /// <summary>Exports a plaintext PKCS#8 private key. Clear the result after use.</summary>
+    public Byte[] ExportPkcs8PrivateKey()
+    {
+        var payload = ExportPrivatePayload();
+        try { return PrivateInfo(payload).Encode(); }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
+
+    /// <summary>Exports PKCS#8 protected by a character password.</summary>
+    public Byte[] ExportEncryptedPkcs8PrivateKey(ReadOnlySpan<Char> password, PbeParameters pbeParameters)
+    {
+        var payload = ExportPrivatePayload();
+        try { return PrivateInfo(payload).Encrypt(password, pbeParameters); }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
+
+    /// <summary>Exports PKCS#8 protected by a byte password.</summary>
+    public Byte[] ExportEncryptedPkcs8PrivateKey(ReadOnlySpan<Byte> passwordBytes, PbeParameters pbeParameters)
+    {
+        var payload = ExportPrivatePayload();
+        try { return PrivateInfo(payload).Encrypt(passwordBytes, pbeParameters); }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
+
+    /// <summary>Exports a plaintext PRIVATE KEY PEM block. The returned string cannot be cleared.</summary>
+    public String ExportPkcs8PrivateKeyPem()
+    {
+        var der = ExportPkcs8PrivateKey();
+        try { return PemEncoding.WriteString("PRIVATE KEY", der); }
+        finally { CryptographicOperations.ZeroMemory(der); }
+    }
+
+    /// <summary>Exports an ENCRYPTED PRIVATE KEY PEM block using a character password.</summary>
+    public String ExportEncryptedPkcs8PrivateKeyPem(ReadOnlySpan<Char> password, PbeParameters pbeParameters)
+        => PemEncoding.WriteString("ENCRYPTED PRIVATE KEY", ExportEncryptedPkcs8PrivateKey(password, pbeParameters));
+
+    /// <summary>Exports an ENCRYPTED PRIVATE KEY PEM block using a byte password.</summary>
+    public String ExportEncryptedPkcs8PrivateKeyPem(ReadOnlySpan<Byte> passwordBytes, PbeParameters pbeParameters)
+        => PemEncoding.WriteString("ENCRYPTED PRIVATE KEY", ExportEncryptedPkcs8PrivateKey(passwordBytes, pbeParameters));
 
     internal abstract Byte[] ExportPublicKeyCore();
     internal abstract Byte[] SignCore(ReadOnlySpan<Byte> data, ReadOnlySpan<Byte> context);

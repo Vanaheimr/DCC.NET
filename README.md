@@ -246,6 +246,45 @@ SPKI identifiers. The DCC.TS/DCC.NET XML profile uses `urn:oid:` followed
 by the HashSLH-DSA OID for SignatureMethod and signs canonical SignedInfo
 with an empty context. The XML reference digest remains SHA-512.
 
+### Private keys for SLH-DSA, HashSLH-DSA and HashML-DSA
+
+All 27 profiles support raw keys and PKCS#8 in DER or PEM, with optional
+password protection for PKCS#8. The factories below are in `DCC.Portable`.
+They accept an optional provider as the last argument.
+
+| Profile | Raw export | Raw import | Encrypted PEM import |
+| --- | --- | --- | --- |
+| SLH-DSA | `ExportSlhDsaPrivateKey()` | `DCCSlhDsaKey.ImportSlhDsaPrivateKey` | `DCCSlhDsaKey.ImportFromEncryptedPem` |
+| HashSLH-DSA | `ExportRawPrivateKey()` | `DCCSlhDsaKey.ImportHashSlhDsaPrivateKey` | `DCCSlhDsaKey.ImportHashFromEncryptedPem` |
+| HashML-DSA | `ExportRawPrivateKey()` | `DCCMLDsaKey.ImportHashMLDsaPrivateSeed` | `DCCMLDsaKey.ImportHashFromEncryptedPem` |
+
+For example, to exchange a HashML-DSA key with DCC.TS, use a password from
+your secret store and choose the iteration count according to local policy.
+
+```csharp
+using var signer = DCCMLDsaKey.GenerateHashKey(MLDsaAlgorithm.MLDsa65);
+var pbe = new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 600_000);
+var pem = signer.ExportEncryptedPkcs8PrivateKeyPem(password, pbe);
+using var restored = DCCMLDsaKey.ImportHashFromEncryptedPem(pem, password);
+var xml = dcc.SignToXmlString(restored);
+```
+
+For DER use `ExportPkcs8PrivateKey()` or `ExportEncryptedPkcs8PrivateKey(password, pbe)`.
+The matching prehash factories are `ImportHashPkcs8PrivateKey(der)` and
+`ImportHashEncryptedPkcs8PrivateKey(password, der)`. For plaintext PEM use
+`ExportPkcs8PrivateKeyPem()` and `ImportHashFromPem(pem)`. Omit `Hash` in
+these import names for pure SLH-DSA. The platform-only prehash classes
+`DCCHashSlhDsaKey` and `DCCHashMLDsaKey` also expose the unprefixed PKCS#8
+imports and `ImportRawPrivateKey(algorithm, raw)`.
+
+Raw imports require an explicit algorithm. Both SLH-DSA modes use the full
+64-, 96- or 128-byte private key. PKCS#8 distinguishes the two modes by
+OID. HashML-DSA supports the DCC.TS seed-only encoding (32 bytes, tagged
+`[0]` inside PKCS#8). Expanded ML-DSA keys are unsupported. Dispose keys
+after use and clear raw and plaintext DER buffers with
+`CryptographicOperations.ZeroMemory`. Plaintext PEM strings cannot be
+reliably erased.
+
 ### Portable Composite ML-DSA
 
 Reference `DCC.Portable/DCC.Portable.csproj` (package
