@@ -47,14 +47,14 @@ internal sealed class PortableSlhDsaKey : SlhDsa
         => signature.Length == Algorithm.SignatureSizeInBytes &&
            CreateSigner(publicKey, data, context).VerifySignature(signature.ToArray());
 
-    // DCC XMLDSig signs canonical SignedInfo directly. HashSLH-DSA uses distinct identifiers.
+    // HashSLH-DSA keys carry distinct identifiers and process the prehash internally.
     protected override void SignPreHashCore(ReadOnlySpan<Byte> hash, ReadOnlySpan<Byte> context,
                                             String hashAlgorithmOid, Span<Byte> destination)
-        => throw new NotSupportedException("The portable DCC provider supports pure SLH-DSA only.");
+        => throw new NotSupportedException("Use DCCSlhDsaKey.GenerateHashKey for HashSLH-DSA signing.");
 
     protected override Boolean VerifyPreHashCore(ReadOnlySpan<Byte> hash, ReadOnlySpan<Byte> context,
                                                 String hashAlgorithmOid, ReadOnlySpan<Byte> signature)
-        => throw new NotSupportedException("The portable DCC provider supports pure SLH-DSA only.");
+        => throw new NotSupportedException("Use DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo for HashSLH-DSA verification.");
 
     protected override void ExportSlhDsaPublicKeyCore(Span<Byte> destination)
         => publicKey.GetEncoded().CopyTo(destination);

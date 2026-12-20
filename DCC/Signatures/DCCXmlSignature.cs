@@ -126,6 +126,7 @@ public sealed class DCCSigningCredential : IDisposable
     internal ECDsa?            EcdsaKey     { get; }
     internal MLDsa?            MLDsaKey     { get; }
     internal SlhDsa?           SlhDsaKey    { get; }
+    internal DCCHashSlhDsaKey? HashSlhDsaKey { get; private init; }
     internal CompositeMLDsa?   CompositeKey { get; }
 
     /// <summary>Gets the optional X.509 certificate associated with this credential.</summary>
@@ -173,6 +174,11 @@ public sealed class DCCSigningCredential : IDisposable
         ArgumentNullException.ThrowIfNull(key);
         return new(null, null, key, null, null, certificate, signatureId, ownsKey: false);
     }
+
+    /// <summary>Creates a HashSLH-DSA signing credential.</summary>
+    public static DCCSigningCredential FromHashSlhDsa(DCCHashSlhDsaKey key, String? signatureId = null)
+        => new(null, null, null, null, null, null, signatureId, ownsKey: false)
+           { HashSlhDsaKey = key ?? throw new ArgumentNullException(nameof(key)) };
 
     /// <summary>Creates a Post-Quantum signing credential from a NIST FIPS 205 <see cref="SlhDsa"/> private key.</summary>
     public static DCCSigningCredential FromSlhDsa(SlhDsa key, X509Certificate2? certificate = null, String? signatureId = null)
@@ -224,6 +230,7 @@ public sealed class DCCSigningCredential : IDisposable
         EcdsaKey?.Dispose();
         MLDsaKey?.Dispose();
         SlhDsaKey?.Dispose();
+        HashSlhDsaKey?.Dispose();
         CompositeKey?.Dispose();
     }
 }
@@ -240,6 +247,7 @@ public sealed class DCCVerificationKey : IDisposable
     internal ECDsa?          EcdsaKey     { get; }
     internal MLDsa?          MLDsaKey     { get; }
     internal SlhDsa?         SlhDsaKey    { get; }
+    internal DCCHashSlhDsaKey? HashSlhDsaKey { get; private init; }
     internal CompositeMLDsa? CompositeKey { get; }
 
     private DCCVerificationKey(RSA? rsa, ECDsa? ecdsa, MLDsa? mldsa, SlhDsa? slhdsa, CompositeMLDsa? composite, Boolean ownsKey)
@@ -263,6 +271,14 @@ public sealed class DCCVerificationKey : IDisposable
 
     /// <summary>Wraps a trusted <see cref="MLDsa"/> public key.</summary>
     public static DCCVerificationKey FromMLDsa(MLDsa key) => new(null, null, key ?? throw new ArgumentNullException(nameof(key)), null, null, false);
+
+    /// <summary>Wraps a trusted HashSLH-DSA public key.</summary>
+    public static DCCVerificationKey FromHashSlhDsa(DCCHashSlhDsaKey key)
+        => WrapHashSlhDsa(key, false);
+
+    internal static DCCVerificationKey WrapHashSlhDsa(DCCHashSlhDsaKey key, Boolean ownsKey)
+        => new(null, null, null, null, null, ownsKey)
+           { HashSlhDsaKey = key ?? throw new ArgumentNullException(nameof(key)) };
 
     /// <summary>Wraps a trusted <see cref="SlhDsa"/> public key.</summary>
     public static DCCVerificationKey FromSlhDsa(SlhDsa key) => new(null, null, null, key ?? throw new ArgumentNullException(nameof(key)), null, false);
@@ -303,6 +319,7 @@ public sealed class DCCVerificationKey : IDisposable
         EcdsaKey?.Dispose();
         MLDsaKey?.Dispose();
         SlhDsaKey?.Dispose();
+        HashSlhDsaKey?.Dispose();
         CompositeKey?.Dispose();
     }
 }
@@ -393,7 +410,7 @@ public static class DCCSignatureAlgorithms
             return true;
         }
 
-        if (u is MLDsa44 or MLDsa65 or MLDsa87 || SlhDsaMappings.Any(m => String.Equals(m.Uri, u, StringComparison.Ordinal)))
+        if (u is MLDsa44 or MLDsa65 or MLDsa87 || DCCHashSlhDsaKey.IsSignatureUri(u) || SlhDsaMappings.Any(m => String.Equals(m.Uri, u, StringComparison.Ordinal)))
         {
             family = DCCSignatureFamily.PostQuantum;
             return true;
@@ -440,7 +457,7 @@ public static class DCCSignatureAlgorithms
 /// creation, multi-signature co-signing, and verification for PTB Digital Calibration Certificates (DCC v3.4.0) across:
 /// <list type="bullet">
 ///   <item><description><b>Classical:</b> RSA (<c>RSA-SHA256/384/512</c>) and ECDSA (<c>ECDSA-SHA256/384/512</c>, NIST &amp; BSI Brainpool curves)</description></item>
-///   <item><description><b>Post-Quantum (PQC):</b> NIST FIPS 204 <see cref="MLDsa"/> (<c>ML-DSA-44/65/87</c>) and NIST FIPS 205 <see cref="SlhDsa"/></description></item>
+///   <item><description><b>Post-Quantum (PQC):</b> NIST FIPS 204 <see cref="MLDsa"/> (<c>ML-DSA-44/65/87</c>) and NIST FIPS 205 <see cref="SlhDsa"/> and <see cref="DCCHashSlhDsaKey"/></description></item>
 ///   <item><description><b>Atomic Hybrid:</b> IETF LAMPS <see cref="CompositeMLDsa"/> (e.g. <c>MLDsa65WithECDsaP256</c>, <c>MLDsa65WithRSA3072Pss</c>)</description></item>
 ///   <item><description><b>Dual Parallel Hybrid / Co-Signing:</b> Combining independent Classical and PQC <c>&lt;ds:Signature&gt;</c> blocks via W3C XPath Filter 2.0</description></item>
 /// </list>
@@ -512,6 +529,16 @@ public static class DCCXmlSignature
                                          Boolean                   allowCoSignatures = false)
     {
         using var cred = DCCSigningCredential.FromSlhDsa(signingKey, certificate, signatureId);
+        return SignToXmlString(dccDocument, cred, allowCoSignatures);
+    }
+
+    /// <summary>Signs a DCC with HashSLH-DSA using the RFC 9909 OID as a URN.</summary>
+    public static String SignToXmlString(System.Xml.Linq.XDocument dccDocument,
+                                         DCCHashSlhDsaKey          signingKey,
+                                         String?                   signatureId       = null,
+                                         Boolean                   allowCoSignatures = false)
+    {
+        using var cred = DCCSigningCredential.FromHashSlhDsa(signingKey, signatureId);
         return SignToXmlString(dccDocument, cred, allowCoSignatures);
     }
 
@@ -646,6 +673,16 @@ public static class DCCXmlSignature
         return Verify(signedXmlText, vk, validateSchema, policy);
     }
 
+    /// <summary>Verifies a DCC with a trusted HashSLH-DSA public key.</summary>
+    public static DCCSignatureVerificationResult Verify(String             signedXmlText,
+                                                        DCCHashSlhDsaKey   trustedHashSlhDsaKey,
+                                                        Boolean            validateSchema = true,
+                                                        DCCSignaturePolicy policy         = DCCSignaturePolicy.RequirePostQuantum)
+    {
+        using var vk = DCCVerificationKey.FromHashSlhDsa(trustedHashSlhDsaKey);
+        return Verify(signedXmlText, vk, validateSchema, policy);
+    }
+
     /// <summary>
     /// Verifies all <c>&lt;ds:Signature&gt;</c> elements on a signed DCC XML string using a trusted Atomic Hybrid <see cref="CompositeMLDsa"/> public key.
     /// </summary>
@@ -682,14 +719,20 @@ public static class DCCXmlSignature
                                                         Boolean                          validateSchema = true,
                                                         DCCSignaturePolicy               policy         = DCCSignaturePolicy.RequireAllPresentValid)
         => VerifyCore(signedXmlText, trustedKeys, validateSchema, policy,
-                      CompositeMLDsa.ImportSubjectPublicKeyInfo, SlhDsa.ImportSubjectPublicKeyInfo);
+                      new(CompositeMLDsa.ImportSubjectPublicKeyInfo,
+                          SlhDsa.ImportSubjectPublicKeyInfo,
+                          DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo));
+
+    internal readonly record struct EmbeddedKeyImporters(
+        Func<Byte[], CompositeMLDsa>                  Composite,
+        Func<Byte[], SlhDsa>                          SlhDsa,
+        Func<ReadOnlyMemory<Byte>, DCCHashSlhDsaKey> HashSlhDsa);
 
     internal static DCCSignatureVerificationResult VerifyCore(String                           signedXmlText,
                                                               IEnumerable<DCCVerificationKey>? trustedKeys,
                                                               Boolean                          validateSchema,
                                                               DCCSignaturePolicy               policy,
-                                                              Func<Byte[], CompositeMLDsa>      importComposite,
-                                                              Func<Byte[], SlhDsa>              importSlhDsa)
+                                                              EmbeddedKeyImporters importers)
     {
         ArgumentNullException.ThrowIfNull(signedXmlText);
 
@@ -729,7 +772,7 @@ public static class DCCXmlSignature
             if (sigNodes[i] is not XmlElement sigEl)
                 continue;
 
-            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importComposite, importSlhDsa);
+            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importers);
             sigInfos.Add(info);
 
             if (!String.IsNullOrWhiteSpace(info.SignerSubject))
@@ -803,8 +846,7 @@ public static class DCCXmlSignature
                                                                 Int32                sigIndex,
                                                                 DCCVerificationKey[]? trustedKeys,
                                                                 XmlNamespaceManager  nsMgr,
-                                                                Func<Byte[], CompositeMLDsa> importComposite,
-                                                                Func<Byte[], SlhDsa>         importSlhDsa)
+                                                                EmbeddedKeyImporters importers)
     {
         var sigId     = sigEl.GetAttribute("Id");
         if (String.IsNullOrWhiteSpace(sigId)) sigId = null;
@@ -902,7 +944,7 @@ public static class DCCXmlSignature
                     using var certVk = DCCVerificationKey.FromCertificate(embeddedCert);
                     sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
                 }
-                else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, importComposite, importSlhDsa, out var embeddedVk))
+                else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, importers, out var embeddedVk))
                 {
                     using (embeddedVk)
                     {
@@ -1115,6 +1157,7 @@ public static class DCCXmlSignature
         {
             { EcdsaKey:     not null } => credential.EcdsaKey.ExportSubjectPublicKeyInfo(),
             { MLDsaKey:     not null } => credential.MLDsaKey.ExportSubjectPublicKeyInfo(),
+            { HashSlhDsaKey: not null } => credential.HashSlhDsaKey.ExportSubjectPublicKeyInfo(),
             { SlhDsaKey:    not null } => credential.SlhDsaKey.ExportSubjectPublicKeyInfo(),
             { CompositeKey: not null } => credential.CompositeKey.ExportSubjectPublicKeyInfo(),
             _                          => throw new InvalidOperationException("Unsupported signing credential.")
@@ -1147,6 +1190,9 @@ public static class DCCXmlSignature
             return (DCCSignatureAlgorithms.GetUri(mldsa.Algorithm), digest);
         }
 
+        if (credential.HashSlhDsaKey is { } hashSlh)
+            return (hashSlh.Parameters.Uri, Sha512DigestUri);
+
         if (credential.SlhDsaKey is { } slh)
             return (DCCSignatureAlgorithms.GetUri(slh.Algorithm), Sha512DigestUri);
 
@@ -1172,6 +1218,9 @@ public static class DCCXmlSignature
 
         if (credential.MLDsaKey is { } mldsa)
             return mldsa.SignData(canonicalSignedInfo);
+
+        if (credential.HashSlhDsaKey is { } hashSlh)
+            return hashSlh.SignData(canonicalSignedInfo);
 
         if (credential.SlhDsaKey is { } slh)
             return slh.SignData(canonicalSignedInfo);
@@ -1205,6 +1254,10 @@ public static class DCCXmlSignature
                 return false;
             return key.MLDsaKey.VerifyData(canonicalSignedInfo, signatureBytes);
         }
+
+        if (DCCHashSlhDsaKey.IsSignatureUri(sigAlgUri))
+            return key.HashSlhDsaKey is { } hashSlh && hashSlh.Parameters.Uri == sigAlgUri &&
+                   hashSlh.VerifyData(canonicalSignedInfo, signatureBytes);
 
         if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
         {
@@ -1243,8 +1296,7 @@ public static class DCCXmlSignature
     private static Boolean TryExtractEmbeddedRawPublicKey(XmlElement                                    sigEl,
                                                           String                                        sigAlgUri,
                                                           XmlNamespaceManager                           nsMgr,
-                                                          Func<Byte[], CompositeMLDsa>                  importComposite,
-                                                          Func<Byte[], SlhDsa>                          importSlhDsa,
+                                                          EmbeddedKeyImporters importers,
                                                           [NotNullWhen(true)] out DCCVerificationKey?   verificationKey)
     {
         verificationKey = null;
@@ -1292,15 +1344,21 @@ public static class DCCXmlSignature
                     return true;
                 }
 
+                if (DCCHashSlhDsaKey.IsSignatureUri(sigAlgUri))
+                {
+                    verificationKey = DCCVerificationKey.WrapHashSlhDsa(importers.HashSlhDsa(spki), true);
+                    return true;
+                }
+
                 if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
                 {
-                    verificationKey = DCCVerificationKey.CreateOwned(slhdsa: importSlhDsa(spki));
+                    verificationKey = DCCVerificationKey.CreateOwned(slhdsa: importers.SlhDsa(spki));
                     return true;
                 }
 
                 if (DCCSignatureAlgorithms.CompositeMappings.Any(m => m.Uri == sigAlgUri))
                 {
-                    verificationKey = DCCVerificationKey.CreateOwned(composite: importComposite(spki));
+                    verificationKey = DCCVerificationKey.CreateOwned(composite: importers.Composite(spki));
                     return true;
                 }
 

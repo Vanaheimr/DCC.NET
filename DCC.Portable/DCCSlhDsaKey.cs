@@ -8,7 +8,7 @@ using Alg = System.Security.Cryptography.SlhDsaAlgorithm;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
-/// <summary>Chooses the provider for pure SLH-DSA keys.</summary>
+/// <summary>Chooses the provider for SLH-DSA and HashSLH-DSA keys.</summary>
 public enum SlhDsaSignatureProvider
 {
     /// <summary>Use .NET when available and Bouncy Castle otherwise.</summary>
@@ -22,7 +22,7 @@ public enum SlhDsaSignatureProvider
 /// <summary>Creates SLH-DSA keys for the standard DCC signing and verification APIs.</summary>
 public static class DCCSlhDsaKey
 {
-    // Only the twelve pure SLH-DSA identifiers from RFC 9909 are accepted.
+    // Keep pure SLH-DSA and HashSLH-DSA key identifiers separate.
     private sealed record Profile(Alg Algorithm, SlhDsaParameters Parameters, String Oid);
 
     private static readonly Profile[] Profiles =
@@ -59,6 +59,26 @@ public static class DCCSlhDsaKey
         ArgumentNullException.ThrowIfNull(key);
         return key is PortableSlhDsaKey ? SlhDsaSignatureProvider.Portable : SlhDsaSignatureProvider.DotNet;
     }
+
+    /// <summary>Returns the provider of a HashSLH-DSA key.</summary>
+    public static SlhDsaSignatureProvider GetProvider(DCCHashSlhDsaKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return key is PortableHashSlhDsaKey ? SlhDsaSignatureProvider.Portable : SlhDsaSignatureProvider.DotNet;
+    }
+
+    /// <summary>Generates a HashSLH-DSA key with the RFC 9909 prehash for this parameter set.</summary>
+    public static DCCHashSlhDsaKey GenerateHashKey(SlhDsaAlgorithm algorithm, SlhDsaSignatureProvider provider = SlhDsaSignatureProvider.Auto)
+        => ResolveProvider(provider) == SlhDsaSignatureProvider.DotNet
+               ? DCCHashSlhDsaKey.GenerateKey(algorithm)
+               : PortableHashSlhDsaKey.Generate(algorithm);
+
+    /// <summary>Imports a DER HashSLH-DSA public key. Pure SLH-DSA identifiers are rejected.</summary>
+    public static DCCHashSlhDsaKey ImportHashSubjectPublicKeyInfo(ReadOnlyMemory<Byte> source,
+                                                                SlhDsaSignatureProvider provider = SlhDsaSignatureProvider.Auto)
+        => ResolveProvider(provider) == SlhDsaSignatureProvider.DotNet
+               ? DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo(source)
+               : PortableHashSlhDsaKey.Import(source);
 
     /// <summary>Generates a new key for one of the twelve pure SLH-DSA parameter sets.</summary>
     public static SlhDsa GenerateKey(SlhDsaAlgorithm algorithm, SlhDsaSignatureProvider provider = SlhDsaSignatureProvider.Auto)
@@ -108,6 +128,7 @@ public static class DCCSlhDsaKey
                                                                 Boolean validateSchema = true,
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
-                                      bytes => DCCCompositeKey.ImportSubjectPublicKeyInfo(bytes),
-                                      bytes => ImportSubjectPublicKeyInfo(bytes, provider));
+                                      new(bytes => DCCCompositeKey.ImportSubjectPublicKeyInfo(bytes),
+                                          bytes => ImportSubjectPublicKeyInfo(bytes, provider),
+                                          bytes => ImportHashSubjectPublicKeyInfo(bytes, provider)));
 }

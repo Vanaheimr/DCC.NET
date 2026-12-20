@@ -216,6 +216,12 @@ public sealed record DigitalCalibrationCertificate
                                   Boolean           allowCoSignatures = false)
         => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, certificate, signatureId, allowCoSignatures);
 
+    /// <summary>Signs this certificate using HashSLH-DSA.</summary>
+    public String SignToXmlString(DCCHashSlhDsaKey signingKey,
+                                  String?          signatureId       = null,
+                                  Boolean          allowCoSignatures = false)
+        => DCCXmlSignature.SignToXmlString(ToXDocument(), signingKey, signatureId, allowCoSignatures);
+
     /// <summary>
     /// Signs this certificate using an Atomic Hybrid IETF LAMPS <see cref="CompositeMLDsa"/> key (e.g. <c>MLDsa65WithECDsaP256</c>)
     /// and returns the signed UTF-8 XML string.

@@ -21,7 +21,7 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
   - **Ring 3 & Ring 4:** `DCCComment` (foreign-namespace XML extensions, e.g. EVSE/OCMF public-key metadata) and `DCCByteData` (`<dcc:document>` Base64 binary attachments such as PDF/HTML reports).
 - **Classical, Post-Quantum (PQC), and Hybrid XMLDSig (`DCCXmlSignature`):**
   - **Classical:** RSA (`rsa-sha256/384/512`) and ECDSA (`ecdsa-sha256/384/512`, IEEE P1363 `r||s`, NIST & BSI Brainpool curves).
-  - **Post-Quantum (PQC):** Native `.NET 11` NIST FIPS 204 **`ML-DSA`** (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 **`SLH-DSA`** with an optional [Bouncy Castle fallback](#portable-slh-dsa).
+  - **Post-Quantum (PQC):** Native `.NET 11` NIST FIPS 204 **`ML-DSA`** (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 **`SLH-DSA`** and [HashSLH-DSA](#hashslh-dsa) with an optional [Bouncy Castle fallback](#portable-slh-dsa).
   - **Atomic Composite Hybrid** supports the platform's `CompositeMLDsa` algorithms and all 18 RFC 10073 profiles through the optional [portable provider](#portable-composite-ml-dsa).
   - **Dual Parallel Hybrid & Multi-Signature Co-Signing:** Attaches independent Classical + Post-Quantum `<ds:Signature>` blocks via W3C XPath Filter 2.0 (`subtract /*/ds:Signature`), verified under `DCCSignaturePolicy` (`RequireAllPresentValid`, `RequirePostQuantum`, `RequireHybrid`).
 - **Complete D-SI v2.3.0 Domain Model (`DCC/DSI/`):**
@@ -176,7 +176,6 @@ Reference `DCC.Portable/DCC.Portable.csproj` and use `DCCSlhDsaKey` to
 generate a standard `SlhDsa` key or import a trusted DER SubjectPublicKeyInfo.
 All twelve pure SLH-DSA variants are available (SHA2 and SHAKE, 128/192/256,
 small and fast). The portable provider signs canonical SignedInfo directly.
-It does not implement the separate HashSLH-DSA prehash methods.
 
 ```csharp
 using var signer = DCCSlhDsaKey.GenerateKey(SlhDsaAlgorithm.SlhDsaShake128f);
@@ -199,6 +198,26 @@ Use `DCCSlhDsaKey.VerifyEmbedded(xml)` to check integrity with embedded
 The portable importer requires an exact [RFC 9909](https://www.rfc-editor.org/rfc/rfc9909.html)
 algorithm identifier with absent parameters. X.509 key extraction still
 depends on the platform.
+
+### HashSLH-DSA
+
+`DCCHashSlhDsaKey` supports all twelve [RFC 9909](https://www.rfc-editor.org/rfc/rfc9909.html)
+profiles. Use its static factory methods for .NET only or the following
+`DCC.Portable` methods for automatic provider selection.
+
+```csharp
+using var signer = DCCSlhDsaKey.GenerateHashKey(SlhDsaAlgorithm.SlhDsaShake128f);
+var xml = dcc.SignToXmlString(signer);
+using var verifier = DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo());
+var result = DCCXmlSignature.Verify(xml, verifier);
+```
+
+Pass the original message to `SignData` and `VerifyData` with the same optional
+context (up to 255 bytes). The provider applies SHA-256 or SHAKE128 for 128,
+SHA-512 or SHAKE256 for 192 and 256. Pure and prehash keys have distinct
+SPKI identifiers. The DCC.TS/DCC.NET XML profile uses `urn:oid:` followed
+by the HashSLH-DSA OID for SignatureMethod and signs canonical SignedInfo
+with an empty context. The XML reference digest remains SHA-512.
 
 ### Portable Composite ML-DSA
 

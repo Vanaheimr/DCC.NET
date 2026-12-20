@@ -284,6 +284,54 @@ public sealed class DCCSignaturePqcAndHybridTests
     ];
 
     [TestCaseSource(nameof(AllSlhDsaAlgorithms))]
+    public void HashSlhDsa_SignsAndVerifiesWithAutomaticProvider(SlhDsaAlgorithm algorithm)
+    {
+        const SlhDsaSignatureProvider portable = SlhDsaSignatureProvider.Portable;
+        using var key = DCCSlhDsaKey.GenerateHashKey(algorithm, portable);
+        var spki = key.ExportSubjectPublicKeyInfo();
+        using var verifier = DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(spki);
+        var xml = CreateSampleCalibratedDcc().SignToXmlString(key);
+        var trusted = DCCXmlSignature.Verify(xml, verifier);
+        var embedded = DCCSlhDsaKey.VerifyEmbedded(xml, portable, policy: DCCSignaturePolicy.RequirePostQuantum);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(DCCSlhDsaKey.GetProvider(key), Is.EqualTo(portable));
+            Assert.That(DCCSlhDsaKey.GetProvider(verifier), Is.EqualTo(SlhDsa.IsSupported ? SlhDsaSignatureProvider.DotNet : portable));
+            Assert.That(verifier.Algorithm, Is.EqualTo(algorithm));
+            Assert.That(verifier.ExportSubjectPublicKeyInfo(), Is.EqualTo(spki));
+            Assert.That(xml, Does.Contain("urn:oid:" + key.AlgorithmOid));
+            Assert.That(trusted.AllValid, Is.True, String.Join(Environment.NewLine, trusted.Errors));
+            Assert.That(embedded.AllValid, Is.True, String.Join(Environment.NewLine, embedded.Errors));
+            Assert.That(embedded.IsQuantumResistant, Is.True);
+            Assert.That(embedded.IsHybridProtected, Is.False);
+            Assert.That(DCCSlhDsaKey.VerifyEmbedded(xml, policy: DCCSignaturePolicy.RequireHybrid).AllValid, Is.False);
+            Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(spki, portable).Dispose());
+        }
+    }
+
+    [Test]
+    public void HashSlhDsa_BindsContextAndRejectsPureKeys()
+    {
+        var algorithm = SlhDsaAlgorithm.SlhDsaSha2_128f;
+        using var key = DCCSlhDsaKey.GenerateHashKey(algorithm);
+        using var pure = DCCSlhDsaKey.GenerateKey(algorithm);
+        using var verifier = DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(key.ExportSubjectPublicKeyInfo(), SlhDsaSignatureProvider.Portable);
+        Byte[] message = [1, 2, 3];
+        Byte[] context = new Byte[255];
+        var signature = key.SignData(message, context);
+        Assert.That(verifier.VerifyData(message, signature, context), Is.True);
+        Assert.That(verifier.VerifyData(message, signature), Is.False);
+        Assert.That(verifier.VerifyData(message, signature.AsSpan(..^1), context), Is.False);
+        Assert.That(verifier.VerifyData(message, signature, new Byte[256]), Is.False);
+        Assert.Throws<ArgumentOutOfRangeException>(() => key.SignData(message, new Byte[256]));
+        Assert.Throws<CryptographicException>(() => verifier.SignData(message));
+        Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(pure.ExportSubjectPublicKeyInfo()).Dispose());
+        Assert.Throws<CryptographicException>(() => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(key.ExportSubjectPublicKeyInfo().AsMemory(..^1)).Dispose());
+        key.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => key.SignData(message));
+    }
+
+    [TestCaseSource(nameof(AllSlhDsaAlgorithms))]
     public void PortableSlhDsa_SignsAndVerifiesWithAutomaticProvider(SlhDsaAlgorithm algorithm)
     {
         const SlhDsaSignatureProvider portable = SlhDsaSignatureProvider.Portable;

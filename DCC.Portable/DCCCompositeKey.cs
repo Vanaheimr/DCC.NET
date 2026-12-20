@@ -85,6 +85,7 @@ public static partial class DCCCompositeKey
                                                                 Boolean validateSchema = true,
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
-                                      bytes => ImportSubjectPublicKeyInfo(bytes, provider),
-                                      bytes => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(bytes));
+                                      new(bytes => ImportSubjectPublicKeyInfo(bytes, provider),
+                                          bytes => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(bytes),
+                                          bytes => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(bytes)));
 }
