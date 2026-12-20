@@ -150,9 +150,11 @@ public static class DCCMcborSignature
     private static EmbeddedMcborKeyImporters? defaultPortableImporters;
 
     internal readonly record struct EmbeddedMcborKeyImporters(
-        Func<Byte[], CompositeMLDsa>            Composite,
-        Func<Byte[], SlhDsa>                    SlhDsa,
-        Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>? EdDsa);
+        Func<Byte[], CompositeMLDsa>                 Composite,
+        Func<Byte[], SlhDsa>                         SlhDsa,
+        Func<ReadOnlyMemory<Byte>, DCCHashSlhDsaKey> HashSlhDsa,
+        Func<ReadOnlyMemory<Byte>, DCCHashMLDsaKey>  HashMLDsa,
+        Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>?     EdDsa);
 
     internal static void RegisterDefaultPortableImporters(EmbeddedMcborKeyImporters importers)
     {
@@ -163,7 +165,28 @@ public static class DCCMcborSignature
         => defaultPortableImporters ?? new EmbeddedMcborKeyImporters(
                CompositeMLDsa.ImportSubjectPublicKeyInfo,
                SlhDsa.ImportSubjectPublicKeyInfo,
+               DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo,
+               DCCHashMLDsaKey.ImportSubjectPublicKeyInfo,
                EdDsa: null);
+
+    private static readonly (String ProfileId, String Oid, Boolean IsHashMlDsa)[] PreHashProfileMappings =
+    [
+        ("hash-ml-dsa-44-with-sha512",            "2.16.840.1.101.3.4.3.32", true),
+        ("hash-ml-dsa-65-with-sha512",            "2.16.840.1.101.3.4.3.33", true),
+        ("hash-ml-dsa-87-with-sha512",            "2.16.840.1.101.3.4.3.34", true),
+        ("hash-slh-dsa-sha2-128s-with-sha256",    "2.16.840.1.101.3.4.3.35", false),
+        ("hash-slh-dsa-sha2-128f-with-sha256",    "2.16.840.1.101.3.4.3.36", false),
+        ("hash-slh-dsa-sha2-192s-with-sha512",    "2.16.840.1.101.3.4.3.37", false),
+        ("hash-slh-dsa-sha2-192f-with-sha512",    "2.16.840.1.101.3.4.3.38", false),
+        ("hash-slh-dsa-sha2-256s-with-sha512",    "2.16.840.1.101.3.4.3.39", false),
+        ("hash-slh-dsa-sha2-256f-with-sha512",    "2.16.840.1.101.3.4.3.40", false),
+        ("hash-slh-dsa-shake-128s-with-shake128", "2.16.840.1.101.3.4.3.41", false),
+        ("hash-slh-dsa-shake-128f-with-shake128", "2.16.840.1.101.3.4.3.42", false),
+        ("hash-slh-dsa-shake-192s-with-shake256", "2.16.840.1.101.3.4.3.43", false),
+        ("hash-slh-dsa-shake-192f-with-shake256", "2.16.840.1.101.3.4.3.44", false),
+        ("hash-slh-dsa-shake-256s-with-shake256", "2.16.840.1.101.3.4.3.45", false),
+        ("hash-slh-dsa-shake-256f-with-shake256", "2.16.840.1.101.3.4.3.46", false),
+    ];
 
     #region Signing & Co-Signing
 
@@ -433,6 +456,17 @@ public static class DCCMcborSignature
         return Verify(signedMcborBytes, vk, policy, externalAad);
     }
 
+    /// <summary>Verifies a signed <c>mCBOR-DCC</c> envelope using a trusted Post-Quantum <see cref="DCCHashMLDsaKey"/> public key.</summary>
+    public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte> signedMcborBytes,
+                                                             DCCHashMLDsaKey    trustedHashMLDsaKey,
+                                                             DCCSignaturePolicy policy      = DCCSignaturePolicy.RequirePostQuantum,
+                                                             ReadOnlySpan<Byte> externalAad = default)
+    {
+        ArgumentNullException.ThrowIfNull(trustedHashMLDsaKey);
+        using var vk = DCCVerificationKey.FromHashMLDsa(trustedHashMLDsaKey);
+        return Verify(signedMcborBytes, vk, policy, externalAad);
+    }
+
     /// <summary>Verifies a signed <c>mCBOR-DCC</c> envelope using a trusted Post-Quantum <see cref="SlhDsa"/> public key.</summary>
     public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte> signedMcborBytes,
                                                              SlhDsa             trustedSlhDsaKey,
@@ -441,6 +475,17 @@ public static class DCCMcborSignature
     {
         ArgumentNullException.ThrowIfNull(trustedSlhDsaKey);
         using var vk = DCCVerificationKey.FromSlhDsa(trustedSlhDsaKey);
+        return Verify(signedMcborBytes, vk, policy, externalAad);
+    }
+
+    /// <summary>Verifies a signed <c>mCBOR-DCC</c> envelope using a trusted Post-Quantum <see cref="DCCHashSlhDsaKey"/> public key.</summary>
+    public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte> signedMcborBytes,
+                                                             DCCHashSlhDsaKey   trustedHashSlhDsaKey,
+                                                             DCCSignaturePolicy policy      = DCCSignaturePolicy.RequirePostQuantum,
+                                                             ReadOnlySpan<Byte> externalAad = default)
+    {
+        ArgumentNullException.ThrowIfNull(trustedHashSlhDsaKey);
+        using var vk = DCCVerificationKey.FromHashSlhDsa(trustedHashSlhDsaKey);
         return Verify(signedMcborBytes, vk, policy, externalAad);
     }
 
@@ -720,6 +765,16 @@ public static class DCCMcborSignature
         String?           signerSubj   = null;
         if (TryGetIntKey(unprotMap, HeaderLabelX5Chain, out var x5ChainVal))
         {
+            if (resolvedAlg.Primitive == CosePrimitiveKind.HashMlDsa)
+            {
+                return new DCCMcborSingleSignatureInfo(
+                    index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, null,
+                    $"Signature #{index} ({resolvedAlg.DisplayId}): HashML-DSA is excluded from X.509 / PKIX x5chain per RFC 9881 §8.3.")
+                {
+                    KeyIdBytes = kidBytes
+                };
+            }
+
             if (!TryExtractLeafCertificate(x5ChainVal, out embeddedCert, out var x5Err))
             {
                 return new DCCMcborSingleSignatureInfo(
@@ -849,7 +904,9 @@ public static class DCCMcborSignature
         EdDsa,
         Rsa,
         MlDsa,
+        HashMlDsa,
         SlhDsa,
+        HashSlhDsa,
         CompositeMlDsa
     }
 
@@ -864,7 +921,8 @@ public static class DCCMcborSignature
         RSASignaturePadding?     RsaPadding              = null,
         MLDsaAlgorithm?          MlDsaAlg                = null,
         SlhDsaAlgorithm?         SlhDsaAlg               = null,
-        CompositeMLDsaAlgorithm? CompositeAlg            = null);
+        CompositeMLDsaAlgorithm? CompositeAlg            = null,
+        String?                  PreHashOid              = null);
 
     private static (CBORValue AlgHeader, Byte[] SpkiBytes) ResolveCredentialForSigning(DCCSigningCredential credential)
     {
@@ -921,8 +979,17 @@ public static class DCCMcborSignature
             return (CBORValue.FromText(fragment), comp.ExportSubjectPublicKeyInfo());
         }
 
-        if (credential.PreHashKey is not null)
-            throw new NotSupportedException("Pre-hash XMLDSig keys (HashML-DSA / HashSLH-DSA) are not used in COSE_Sign mCBOR-DCC; use pure ML-DSA, pure SLH-DSA, or CompositeMLDsa.");
+        if (credential.PreHashKey is { } preHash)
+        {
+            if (credential.Certificate is not null && preHash is DCCHashMLDsaKey)
+                throw new NotSupportedException("HashML-DSA is excluded from X.509 / PKIX x5chain per RFC 9881 §8.3.");
+
+            var mapping = Array.Find(PreHashProfileMappings, m => String.Equals(m.Oid, preHash.AlgorithmOid, StringComparison.Ordinal));
+            if (mapping.ProfileId is null)
+                throw new NotSupportedException($"Unsupported pre-hash OID '{preHash.AlgorithmOid}' for COSE_Sign.");
+
+            return (CBORValue.FromText(mapping.ProfileId), preHash.ExportSubjectPublicKeyInfo());
+        }
 
         throw new InvalidOperationException("No private key present in DCCSigningCredential.");
     }
@@ -979,6 +1046,9 @@ public static class DCCMcborSignature
 
         if (credential.CompositeKey is { } comp)
             return comp.SignData(sigStructureBytes);
+
+        if (credential.PreHashKey is { } preHash)
+            return preHash.SignData(sigStructureBytes);
 
         throw new InvalidOperationException("No private key present in DCCSigningCredential.");
     }
@@ -1047,6 +1117,19 @@ public static class DCCMcborSignature
                     return true;
                 }
             }
+
+            foreach (var (preProfileId, oid, isHashMl) in PreHashProfileMappings)
+            {
+                if (String.Equals(preProfileId, profileId, StringComparison.Ordinal))
+                {
+                    resolved = new ResolvedCoseAlgorithm(
+                        profileId,
+                        DCCSignatureFamily.PostQuantum,
+                        isHashMl ? CosePrimitiveKind.HashMlDsa : CosePrimitiveKind.HashSlhDsa,
+                        PreHashOid: oid);
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -1085,6 +1168,12 @@ public static class DCCMcborSignature
                     if (key.SlhDsaKey is not { } slh || slh.Algorithm != alg.SlhDsaAlg)
                         return false;
                     return slh.VerifyData(sigStructureBytes, signatureBytes);
+
+                case CosePrimitiveKind.HashMlDsa:
+                case CosePrimitiveKind.HashSlhDsa:
+                    if (key.PreHashKey is not { } preHash || !String.Equals(preHash.AlgorithmOid, alg.PreHashOid, StringComparison.Ordinal))
+                        return false;
+                    return preHash.VerifyData(sigStructureBytes, signatureBytes);
 
                 case CosePrimitiveKind.CompositeMlDsa:
                     if (key.CompositeKey is not { } comp || comp.Algorithm != alg.CompositeAlg)
@@ -1212,6 +1301,32 @@ public static class DCCMcborSignature
                         return false;
                     }
                     key = DCCVerificationKey.CreateOwned(slhdsa: slh);
+                    return true;
+                }
+
+                case CosePrimitiveKind.HashMlDsa:
+                {
+                    var hml = importers.HashMLDsa(spkiBytes);
+                    if (!String.Equals(hml.AlgorithmOid, alg.PreHashOid, StringComparison.Ordinal))
+                    {
+                        hml.Dispose();
+                        error = $"embedded HashML-DSA SPKI OID '{hml.AlgorithmOid}' does not match header '{alg.DisplayId}'.";
+                        return false;
+                    }
+                    key = DCCVerificationKey.WrapPreHash(hml, ownsKey: true);
+                    return true;
+                }
+
+                case CosePrimitiveKind.HashSlhDsa:
+                {
+                    var hslh = importers.HashSlhDsa(spkiBytes);
+                    if (!String.Equals(hslh.AlgorithmOid, alg.PreHashOid, StringComparison.Ordinal))
+                    {
+                        hslh.Dispose();
+                        error = $"embedded HashSLH-DSA SPKI OID '{hslh.AlgorithmOid}' does not match header '{alg.DisplayId}'.";
+                        return false;
+                    }
+                    key = DCCVerificationKey.WrapPreHash(hslh, ownsKey: true);
                     return true;
                 }
 

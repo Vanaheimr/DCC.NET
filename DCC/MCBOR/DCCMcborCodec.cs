@@ -3611,6 +3611,57 @@ public sealed partial record DigitalCalibrationCertificate
         => DCCMcborCodec.DecodeFromBytes(mcborBytes);
 
     /// <summary>
+    /// Asynchronously writes this certificate's deterministic RFC 8949 binary <c>mCBOR-DCC (v1)</c> bytes
+    /// (outer IANA Self-Described CBOR Tag <c>55799</c>) to <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="destination">Writable destination stream.</param>
+    /// <param name="stripNonCanonicalXmlSignatures">
+    /// Whether to strip XMLDSig signatures that were originally computed over non-canonical XML formatting instead of throwing <see cref="InvalidOperationException"/>.
+    /// </param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    public async Task SaveMcborAsync(Stream            destination,
+                                     Boolean           stripNonCanonicalXmlSignatures = false,
+                                     CancellationToken cancellationToken              = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        var bytes = ToMcborBytes(stripNonCanonicalXmlSignatures);
+        await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Asynchronously reads and decodes a <see cref="DigitalCalibrationCertificate"/> from deterministic binary <c>mCBOR-DCC</c> bytes
+    /// (<see cref="CBORReaderOptions.Canonical"/>, outer CBOR Tag <c>55799</c>).
+    /// </summary>
+    /// <param name="source">Readable source stream.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    public static async Task<DigitalCalibrationCertificate> LoadMcborAsync(Stream            source,
+                                                                           CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var ms = new MemoryStream();
+        await source.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+        return FromMcborBytes(ms.ToArray());
+    }
+
+    /// <summary>
+    /// Asynchronously reads <paramref name="source"/> and automatically detects and parses an unsigned <c>mCBOR-DCC</c> payload (Tag <c>55799</c>),
+    /// a signed <c>mCBOR-DCC</c> <c>COSE_Sign</c> envelope (Tag <c>98</c>, unwrapping its inner payload),
+    /// or a UTF-8 <c>DCC-XML</c> document.
+    /// </summary>
+    /// <param name="source">Readable source stream.</param>
+    /// <param name="validateXmlSchema">Whether to enforce offline XSD validation when the input is UTF-8 <c>DCC-XML</c>.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    public static async Task<DigitalCalibrationCertificate> ParseAutoAsync(Stream            source,
+                                                                           Boolean           validateXmlSchema = false,
+                                                                           CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        using var ms = new MemoryStream();
+        await source.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+        return ParseAuto(ms.ToArray(), validateXmlSchema);
+    }
+
+    /// <summary>
     /// Automatically detects and parses an unsigned <c>mCBOR-DCC</c> payload (Tag <c>55799</c>),
     /// a signed <c>mCBOR-DCC</c> <c>COSE_Sign</c> envelope (Tag <c>98</c>, unwrapping its inner payload),
     /// or a UTF-8 <c>DCC-XML</c> document.
@@ -3638,6 +3689,17 @@ public sealed partial record DigitalCalibrationCertificate
         return DCCMcborSignature.Sign(this, cred);
     }
 
+    /// <summary>Signs this certificate into a <c>COSE_Sign</c> <c>mCBOR-DCC</c> envelope using an <see cref="RSA"/> private key with explicit hash and padding.</summary>
+    public Byte[] SignToMcborBytes(RSA                 signingKey,
+                                   HashAlgorithmName   hashAlgorithm,
+                                   RSASignaturePadding padding,
+                                   X509Certificate2?   certificate = null,
+                                   String?             signatureId = null)
+    {
+        using var cred = DCCSigningCredential.FromRSA(signingKey, hashAlgorithm, padding, certificate, signatureId);
+        return DCCMcborSignature.Sign(this, cred);
+    }
+
     /// <summary>Signs this certificate into a <c>COSE_Sign</c> <c>mCBOR-DCC</c> envelope using an <see cref="DCCEdDsaKey"/> (<c>Ed25519</c> / <c>Ed448</c>).</summary>
     public Byte[] SignToMcborBytes(DCCEdDsaKey signingKey, X509Certificate2? certificate = null, String? signatureId = null)
     {
@@ -3652,10 +3714,24 @@ public sealed partial record DigitalCalibrationCertificate
         return DCCMcborSignature.Sign(this, cred);
     }
 
+    /// <summary>Signs this certificate into a <c>COSE_Sign</c> <c>mCBOR-DCC</c> envelope using a Post-Quantum <see cref="DCCHashMLDsaKey"/> private key.</summary>
+    public Byte[] SignToMcborBytes(DCCHashMLDsaKey signingKey, String? signatureId = null)
+    {
+        using var cred = DCCSigningCredential.FromHashMLDsa(signingKey, signatureId);
+        return DCCMcborSignature.Sign(this, cred);
+    }
+
     /// <summary>Signs this certificate into a <c>COSE_Sign</c> <c>mCBOR-DCC</c> envelope using a Post-Quantum <see cref="SlhDsa"/> private key.</summary>
     public Byte[] SignToMcborBytes(SlhDsa signingKey, X509Certificate2? certificate = null, String? signatureId = null)
     {
         using var cred = DCCSigningCredential.FromSlhDsa(signingKey, certificate, signatureId);
+        return DCCMcborSignature.Sign(this, cred);
+    }
+
+    /// <summary>Signs this certificate into a <c>COSE_Sign</c> <c>mCBOR-DCC</c> envelope using a Post-Quantum <see cref="DCCHashSlhDsaKey"/> private key.</summary>
+    public Byte[] SignToMcborBytes(DCCHashSlhDsaKey signingKey, String? signatureId = null)
+    {
+        using var cred = DCCSigningCredential.FromHashSlhDsa(signingKey, signatureId);
         return DCCMcborSignature.Sign(this, cred);
     }
 

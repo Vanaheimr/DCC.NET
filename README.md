@@ -6,7 +6,7 @@
 [![.NET](https://img.shields.io/badge/.NET-11.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Modern **.NET 11** (`runtime-async=on`) library (**`Vanaheimr DCC.NET`**, `org.GraphDefined.Vanaheimr.DCC`) for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** — tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`) and **Post-Quantum / Hybrid XML Digital Signatures**.
+Modern **.NET 11** (`runtime-async=on`) library (**`Vanaheimr DCC.NET`**, `org.GraphDefined.Vanaheimr.DCC`) for creating, parsing, offline-validating, metrologically evaluating, and cryptographically signing **PTB Digital Calibration Certificates (DCC v3.4.0 / D-SI v2.3.0)** — supporting both standard **DCC-XML (W3C XMLDSig)** and **100% lossless deterministic binary `mCBOR-DCC (v1)` (RFC 9052 `COSE_Sign` CBOR Tag `98`)** tightly integrated with **[MetrologicalCBOR.NET](https://github.com/Vanaheimr/MetrologicalCBOR.NET)** (IANA CBOR Tag `44252` / `0xACDC`).
 
 This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github.com/Vanaheimr/DCC.TS) (`@vanaheimr/dcc`). Cross-implementation interoperability is checked continuously by [`Vanaheimr/DCCConformanceTests`](https://github.com/Vanaheimr/DCCConformanceTests): `DCC.NET`, [`DCC.TS`](https://github.com/Vanaheimr/DCC.TS), PTB [`dcclib`](https://gitlab1.ptb.de/d-ptb/dcc/dcclib) (lxml XSD validation), and PTB [`dcc-js`](https://gitlab1.ptb.de/d-ptb/dcc/development/dcc-js) validate shared positive and negative DCC `3.4.0-rc.4` / D-SI `2.3.0` test vectors, and every writer's serialized certificates are read back by the other implementations and re-validated against the PTB XSD.
 
@@ -28,6 +28,10 @@ This library is the C# / .NET counterpart of [`Vanaheimr/DCC.TS`](https://github
   - `DSIUnit` (verbatim XML preservation + multi-prefix compound unit normalization), `DSIUnitPid` & `DSIQuantityKindPid` (BIPM SIDF & QUDT v3, including `W` / `VA` / `var` disambiguation).
   - Univariate & multivariate GUM uncertainties (`DSIStandardMU`, `DSIExpandedMU`, `DSICoverageIntervalMU`, `DSIDependenciesMU`, `DSICorrelations`, `DSICovarianceMatrix`, `DSIRegionMU`).
   - `DSIReal`, `DSIRealInterval`, `DSIConstant`, `DSIComplex` (Cartesian & Polar), `DSIHybrid` (`MJ ⇄ kWh` consistency checks), `DSIRealList`, `DSIRealListXmlList`, `DSIRealIntervalXmlList`, `DSIComplexList`, `DSIComplexListXmlList`, and recursive `DSIList`.
+- **100% Lossless Deterministic Binary `mCBOR-DCC (v1)` & RFC 9052 `COSE_Sign` Multi-Signatures (`DCC/MCBOR/`, `DCCMcborSignature`):**
+  - **Lossless Bidirectional Codec:** `ToMcborBytes`, `FromMcborBytes`, `SaveMcborAsync`, `LoadMcborAsync`, `ParseAuto`, `ParseAutoAsync`, `ToCanonicalXmlString`, and `ToMcborJsonString` (`mJSON-DCC`) — byte-for-byte wire-identical with `@vanaheimr/dcc` (`DCC.TS`) using RFC 8949 §4.2.1 deterministic CBOR, descriptive `camelCase` text keys, and direct **CBOR Tag `44252` (`MetrologicalValue`)** readings.
+  - **Native `COSE_Sign` (CBOR Tag `98`) Multi-Signatures:** `SignToMcborBytes`, `SignHybridDualToMcborBytes`, `DCCMcborSignature.AppendSignature`, and `DCCMcborSignature.Verify` across **all 94 signature profiles** (ECDSA, Ed25519/Ed448, RSA PKCS#1 v1.5 & PSS, ML-DSA, HashML-DSA, SLH-DSA, HashSLH-DSA, 35 dual hybrids, and all 18 RFC 10073 Atomic Composite ML-DSA profiles) — wire-compatible with [`COSE.NET`](https://github.com/Vanaheimr/COSE.NET) (`COSESign`) with zero extra NuGet dependencies.
+  - **Zero-Duplication XMLDSig Transport (`XML -> mCBOR -> XML`):** Preserves 1..N W3C `<ds:Signature>` blocks computed over the Canonical DCC-XML Profile in `"xmlSignatures"` without payload duplication, so converting `Signed Canonical XML -> COSE_Sign mCBOR -> Standard XML` still validates every original XMLDSig signature.
 - **Deep Marriage with `MetrologicalCBOR.NET` (`DSIMetrologyExtensions`, `DCCMetrologyProjection` & `DCCCalibrationCurve`):**
   - Direct bidirectional bridges between `DCCQuantity` / `DSI*` and `MetrologicalValue` (CBOR Tag `44252`), strongly-typed SI structs (`Volt`, `Ampere`, `Watt`, `WattHour`, `VoltAmpere`, `VoltAmpereReactive`, `Ohm`, `Hertz`, `Celsius`, `Kelvin`, `Kilogram`, `Meter`), `StdDev<T>`, and automatic `kWh + MJ` `<si:hybrid>` generation.
   - **`DCCMetrologyProjection`:** Whole-certificate projection to JSON and deterministic RFC 8949 binary CBOR Tag `44252` (`ProjectToMetrology`, `ProjectToJsonString`, `EncodeProjectionToMcbor`, `DCCMetrologyProjection.DecodeFromMcbor`) using schema-aware reading detection — wire-compatible with `@vanaheimr/dcc` (`DCC.TS`).
@@ -166,6 +170,33 @@ var dualCheck = DCCXmlSignature.Verify(
     trustedKeys: [DCCVerificationKey.FromECDsa(ecdsaKey), DCCVerificationKey.FromMLDsa(mldsaKey)],
     policy:      DCCSignaturePolicy.RequireHybrid);
 // dualCheck.SignatureCount == 2 && dualCheck.AllValid == true && dualCheck.IsHybridProtected == true
+```
+
+### 4. Lossless `mCBOR-DCC (v1)`, `COSE_Sign` (CBOR Tag `98`) Multi-Signatures & XMLDSig Bridge
+
+```csharp
+using System.Security.Cryptography;
+using org.GraphDefined.Vanaheimr.DCC;
+
+// 1. Canonical XML signing -> Lossless mCBOR-DCC + COSE_Sign co-signature -> Reconstruct Standard XML
+using var labMlDsaKey   = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
+using var operatorEcKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+String signedCanonicalXml = dcc.SignToXmlString(labMlDsaKey, signatureId: "sig-lab-xml");
+var parsedSignedDcc       = DigitalCalibrationCertificate.Parse(signedCanonicalXml);
+
+// Encodes as deterministic mCBOR-DCC (preserving "xmlSignatures" with 0 bytes of duplicated XML)
+// and wraps inside an RFC 9052 COSE_Sign (CBOR Tag 98) envelope:
+Byte[] coseMcbor = parsedSignedDcc.SignToMcborBytes(operatorEcKey, signatureId: "kid-operator");
+
+// 2. Verify COSE_Sign (Tag 98) binary envelope (or co-sign further via DCCMcborSignature.AppendSignature)
+var coseResult = DCCMcborSignature.Verify(coseMcbor, operatorEcKey);
+// coseResult.AllValid == true && coseResult.Certificate is not null
+
+// 3. Reconstruct Canonical DCC-XML and verify the original laboratory W3C XMLDSig signature!
+String reconstructedXml = coseResult.Certificate!.ToCanonicalXmlString();
+var xmlResult = DCCXmlSignature.Verify(reconstructedXml, labMlDsaKey, policy: DCCSignaturePolicy.RequirePostQuantum);
+// xmlResult.AllValid == true && xmlResult.IsQuantumResistant == true
 ```
 
 ---

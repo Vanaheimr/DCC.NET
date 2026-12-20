@@ -60,6 +60,18 @@ public static partial class DCCMLDsaKey
                                                                 DCCSignaturePolicy policy = DCCSignaturePolicy.RequireAllPresentValid)
         => DCCXmlSignature.VerifyCore(signedXmlText, null, validateSchema, policy,
                                       EmbeddedKeyProviders.Create(ml: provider));
+
+    /// <summary>
+    /// Checks <c>mCBOR-DCC</c> (<c>COSE_Sign</c>, Tag <c>98</c>) integrity with embedded DER public keys.
+    /// Use <see cref="DCCMcborSignature.Verify(ReadOnlySpan{Byte}, DCCHashMLDsaKey, DCCSignaturePolicy, ReadOnlySpan{Byte})"/> with a trusted key to authenticate the signer.
+    /// </summary>
+    public static DCCMcborSignatureVerificationResult VerifyEmbeddedMcbor(
+        ReadOnlySpan<Byte>     signedMcborBytes,
+        MLDsaSignatureProvider provider    = MLDsaSignatureProvider.Auto,
+        DCCSignaturePolicy     policy      = DCCSignaturePolicy.RequireAllPresentValid,
+        ReadOnlySpan<Byte>     externalAad = default)
+        => DCCMcborSignature.VerifyCore(signedMcborBytes, null, policy, externalAad,
+                                        EmbeddedKeyProviders.CreateMcbor(ml: provider));
 }
 
 internal static class EmbeddedKeyProviders
@@ -84,8 +96,11 @@ internal static class EmbeddedKeyProviders
 
     internal static DCCMcborSignature.EmbeddedMcborKeyImporters CreateMcbor(
         CompositeSignatureProvider composite = CompositeSignatureProvider.Auto,
-        SlhDsaSignatureProvider    slh       = SlhDsaSignatureProvider.Auto)
+        SlhDsaSignatureProvider    slh       = SlhDsaSignatureProvider.Auto,
+        MLDsaSignatureProvider     ml        = MLDsaSignatureProvider.Auto)
         => new(bytes => DCCCompositeKey.ImportSubjectPublicKeyInfo(bytes, composite),
                bytes => DCCSlhDsaKey.ImportSubjectPublicKeyInfo(bytes, slh),
+               bytes => DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(bytes, slh),
+               bytes => DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(bytes, ml),
                DCCPortableEdDsa.ImportSubjectPublicKeyInfo);
 }

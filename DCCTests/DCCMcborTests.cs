@@ -1043,6 +1043,50 @@ public sealed class DCCMcborTests
         }
     }
 
+    [Test]
+    public async Task AsyncStreamMcbor_And_PreHashPostQuantum_CoseSign_RoundTrip()
+    {
+        var cert = DigitalCalibrationCertificate.Parse(File.ReadAllText(GetAssetPath("gp_temperature_its90_prt_v3.4.0.xml"), Encoding.UTF8), validateSchema: true);
+
+        using var ms = new MemoryStream();
+        await cert.SaveMcborAsync(ms);
+        ms.Position = 0;
+        var loaded = await DigitalCalibrationCertificate.LoadMcborAsync(ms);
+
+        using var hashMl  = DCCMLDsaKey.GenerateHashKey(MLDsaAlgorithm.MLDsa65, MLDsaSignatureProvider.Portable);
+        using var hashSlh = DCCSlhDsaKey.GenerateHashKey(SlhDsaAlgorithm.SlhDsaSha2_128f, SlhDsaSignatureProvider.Portable);
+
+        var signedHashMl  = loaded.SignToMcborBytes(hashMl, signatureId: "kid-hml65");
+        var signedHashSlh = loaded.SignToMcborBytes(hashSlh, signatureId: "kid-hslh128f");
+
+        using var signedStream = new MemoryStream(signedHashMl);
+        var autoParsed = await DigitalCalibrationCertificate.ParseAutoAsync(signedStream);
+
+        using var pubHashMl  = DCCMLDsaKey.ImportHashSubjectPublicKeyInfo(hashMl.ExportSubjectPublicKeyInfo(), MLDsaSignatureProvider.Portable);
+        using var pubHashSlh = DCCSlhDsaKey.ImportHashSubjectPublicKeyInfo(hashSlh.ExportSubjectPublicKeyInfo(), SlhDsaSignatureProvider.Portable);
+
+        var verMl      = DCCMcborSignature.Verify(signedHashMl, pubHashMl, DCCSignaturePolicy.RequirePostQuantum);
+        var verMlEmb   = DCCMLDsaKey.VerifyEmbeddedMcbor(signedHashMl, MLDsaSignatureProvider.Portable, DCCSignaturePolicy.RequirePostQuantum);
+        var verSlh     = DCCMcborSignature.Verify(signedHashSlh, pubHashSlh, DCCSignaturePolicy.RequirePostQuantum);
+        var verSlhEmb  = DCCSlhDsaKey.VerifyEmbeddedMcbor(signedHashSlh, SlhDsaSignatureProvider.Portable, DCCSignaturePolicy.RequirePostQuantum);
+        var crossWrong = DCCMcborSignature.Verify(signedHashMl, pubHashSlh, DCCSignaturePolicy.RequirePostQuantum);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(loaded.ToCanonicalXmlString(),     Is.EqualTo(cert.ToCanonicalXmlString()));
+            Assert.That(autoParsed.ToCanonicalXmlString(), Is.EqualTo(cert.ToCanonicalXmlString()));
+            Assert.That(verMl.AllValid,                    Is.True, String.Join("; ", verMl.Errors));
+            Assert.That(verMl.IsQuantumResistant,          Is.True);
+            Assert.That(verMl.Signatures[0].AlgorithmId,   Is.EqualTo("hash-ml-dsa-65-with-sha512"));
+            Assert.That(verMlEmb.AllValid,                 Is.True, String.Join("; ", verMlEmb.Errors));
+            Assert.That(verSlh.AllValid,                   Is.True, String.Join("; ", verSlh.Errors));
+            Assert.That(verSlh.IsQuantumResistant,         Is.True);
+            Assert.That(verSlh.Signatures[0].AlgorithmId,  Is.EqualTo("hash-slh-dsa-sha2-128f-with-sha256"));
+            Assert.That(verSlhEmb.AllValid,                Is.True, String.Join("; ", verSlhEmb.Errors));
+            Assert.That(crossWrong.AllValid,               Is.False);
+        }
+    }
+
     #endregion
 
     private static CBORValue FindMapEntry(CBORValue mapValue, String key)
