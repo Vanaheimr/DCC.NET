@@ -204,7 +204,7 @@ public static partial class DCCMonteCarlo
         return Summary(values, q, probability, interval);
     }
 
-    private static Decimal Tolerance(Decimal u, Int32 digits)
+    internal static Decimal Tolerance(Decimal u, Int32 digits)
     {
         if (u == 0) return 0m;
         var m = DCCGum.Scaled(u);
@@ -223,6 +223,12 @@ public static partial class DCCMonteCarlo
                                                        Int32 maxBatches, UInt64 seed, Int32 significantDigits = 2,
                                                        Decimal probability = 0.95m,
                                                        DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric)
+        => AdaptiveCore(model, maxBatches, seed, significantDigits, probability, interval, forValidation: false);
+
+    internal static DCCMonteCarloAdaptiveResult AdaptiveCore(Func<DCCMonteCarloSampler, Decimal> model,
+                                                             Int32 maxBatches, UInt64 seed, Int32 significantDigits,
+                                                             Decimal probability, DCCMonteCarloInterval interval,
+                                                             Boolean forValidation)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBatches, 2);
@@ -255,6 +261,8 @@ public static partial class DCCMonteCarlo
             stats[3].Add(result.Upper);
             if (batches < 2) continue;
             var delta = Tolerance(pooled.Standard, significantDigits);
+            // JCGM 101 section 8.2 tightens only the stopping criterion in 7.9.4 k).
+            if (forValidation) delta /= 5m;
             var converged = stats.All(s => s.Stable(delta));
             if (converged || batches == maxBatches)
                 return new DCCMonteCarloAdaptiveResult(Summarize(all, probability, interval), batches, converged, delta);

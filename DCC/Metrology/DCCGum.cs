@@ -54,7 +54,7 @@ public sealed class DCCGumOutputs
 }
 
 /// <summary>First-order GUM propagation for a fixed input covariance in the caller's coordinate units.</summary>
-public sealed class DCCGum
+public sealed partial class DCCGum
 {
     // Each Decimal is an integer divided by S. U has denominator S^3 (u_i r_ij u_j)
     // and J U J^T has denominator S^5. Cancellation is exact even beyond Decimal range.
