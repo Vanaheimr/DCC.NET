@@ -377,6 +377,48 @@ Normal probabilities use fixed-point arithmetic and truncate tails beyond
 The normal process calculation uses numerical quadrature and reports 18
 decimal places. A rounded zero can represent a very small nonzero risk.
 
+### Issue and verify DCC conformity statements
+
+`DCCDecisionRule` connects [ILAC-G8:09/2019 §4.2](https://sys.global-aci.org/uploads/documents/ILAC_G8_09_2019.pdf#page=9)
+and [JCGM 106 §8](https://www.bipm.org/documents/20126/2071204/JCGM_106_2012_E.pdf)
+to the DCC 3.4.0-rc.4 statement model. Agree the rule and boundary convention
+before measuring. This example uses a guard equal to the expanded uncertainty
+of each reading.
+
+```csharp
+var rule = new DCCDecisionRule(new(new(Upper: 1m)), @"\volt",
+                               DCCDecisionMode.NonBinary, expandedMultiplier: 1m);
+var reading = new DSIReal(.85m, @"\volt", Uncertainty: new DSIExpandedMU(.2m, 2m));
+var quantity = DCCQuantity.FromDSI(reading, id: "q1");
+var statement = rule.CreateStatement([quantity]);  // conditionalPass
+var consistent = rule.Matches(statement, [quantity]);
+```
+
+Use the returned metadata in the administrative statements before signing.
+Supply one or more distinct, identified D-SI real quantities in the same
+unit. The ordered `refId` tokens correspond to one `dcc:conformity` for a
+singleton or the entries of `dcc:conformityXMLList` for multiple readings.
+
+- `binary` accepts both acceptance endpoints. Choose simple limits, fixed
+  asymmetric acceptance limits or a guard. A negative guard widens acceptance.
+- `nonBinary` uses non-negative inward guards. With upper tolerance T and
+  width w > 0, x < T − w gives `pass`, T − w ≤ x ≤ T gives `conditionalPass`,
+  T < x ≤ T + w gives `conditionalFail` and x > T + w gives `fail`.
+  Mirror this at a lower limit. Zero guard includes the tolerance endpoint.
+  These tie choices are part of the agreed convention.
+- `passOnly` reports `pass` or `noPass`. `failOnly` reports `noFail` or `fail`.
+  These are optional DCC reporting conventions beyond ILAC's four outcomes.
+
+A multiplier uses w = r × U directly from each `si:expandedMU`. Omit it for
+fixed limits. An inverted acceptance interval is invalid. The binary limits
+returned by `LimitsFor` support the separate JCGM 106 risk calculation.
+
+`DCC-Decision/1` in `dcc:convention` is a local description of the mode,
+limits, guard and exact unit text. An asterisk denotes an open-ended side.
+Verify with the independently agreed rule and ordered quantities.
+`Matches` checks this description, references, scalar/list shape and
+recomputed statuses. Validate the schema and signatures separately.
+
 ### 2. Multi-Point Calibration Curve Evaluation (`DCCCalibrationCurve`) on Live CBOR Tag `44252` Telemetry
 
 ```csharp
