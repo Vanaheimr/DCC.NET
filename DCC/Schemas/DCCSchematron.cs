@@ -132,6 +132,7 @@ public static partial class DCCSchematron
         var references = new HashSet<String>(StringComparer.Ordinal);
         var languages = new HashSet<String>(StringComparer.Ordinal);
         var units = new HashSet<String>(StringComparer.Ordinal);
+        var identifiers = new HashSet<String>(StringComparer.Ordinal);
         var positions = new Dictionary<XElement, Int32> { [root] = 1 };
         var duplicateLanguages = new HashSet<XElement>();
         foreach (var el in root.DescendantsAndSelf())
@@ -153,6 +154,8 @@ public static partial class DCCSchematron
                     }
                 }
             }
+            if (el.Name == S + "uniqueID" || el.Name == S + "uniqueIDXMLList")
+                identifiers.UnionWith(Tokens(el.Value));
             if (el.Name.Namespace != D)
                 continue;
             if (el.Attribute("id") is { } id)
@@ -234,6 +237,10 @@ public static partial class DCCSchematron
                         Report("UNIT-NAME");
                         break;
                     case "relativeUncertainty":
+                        if (parent?.Name == D + "uncertainty" && el.Elements().Count(e => e.Name.Namespace == S &&
+                            e.Name.LocalName is "coverageFactor" or "coverageProbability" or "distribution" or
+                            "coverageFactorXMLList" or "coverageProbabilityXMLList" or "distributionXMLList") is not (0 or 3))
+                            Report("REL-COVERAGE");
                         var q = parent?.Name == D + "uncertainty" && grand?.Name == D + "uncertainties" ? grand.Parent : parent;
                         if (q?.Name == D + "quantity") Relative(el, q, Report);
                         break;
@@ -251,6 +258,7 @@ public static partial class DCCSchematron
             }
             else if (el.Name.Namespace == S)
             {
+                Metrology(el, identifiers, Report);
                 switch (el.Name.LocalName)
                 {
                     case "realListXMLList":
@@ -315,6 +323,7 @@ public static partial class DCCSchematron
         if (mismatches.Any(n => n is "uncertaintyXMLList" or "standardUncXMLList" or "valueExpandedMUXMLList" or "valueStandardMUXMLList"))
             report("MU-COUNT");
         if (mismatches.Any(n => n is "coverageFactorXMLList" or "coverageProbabilityXMLList" or "distributionXMLList" or
+                                      "distrParameter1XMLList" or "distrParameter2XMLList" or
                                       "degreesOfFreedomXMLList" or "intervalMinXMLList" or "intervalMaxXMLList"))
             report("MU-PARAMETERS");
     }

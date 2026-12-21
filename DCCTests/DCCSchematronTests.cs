@@ -73,6 +73,38 @@ public sealed class DCCSchematronTests
         Assert.That(rounded.IsValid, Is.True);
     }
 
+    [Test]
+    public void ComparesTinyBoundsCovarianceProductsAndSIPrefixesExactly()
+    {
+        const String source = """
+            <digitalCalibrationCertificate xmlns="https://ptb.de/dcc" xmlns:s="https://ptb.de/si" schemaVersion="3.4.0-rc.4">
+              <s:realInterval>
+                <s:valueLowerBoundIncluded>2E-500</s:valueLowerBoundIncluded>
+                <s:valueUpperBoundIncluded>1e-500</s:valueUpperBoundIncluded>
+              </s:realInterval>
+              <s:covarianceMatrixXMLList>
+                <s:columnXMLList><s:covarianceXMLList>
+                  <s:valueXMLList>1E-500 2e-500</s:valueXMLList><s:unitXMLList>\one</s:unitXMLList>
+                </s:covarianceXMLList></s:columnXMLList>
+                <s:columnXMLList><s:covarianceXMLList>
+                  <s:valueXMLList>2E-500 1e-500</s:valueXMLList><s:unitXMLList>\one</s:unitXMLList>
+                </s:covarianceXMLList></s:columnXMLList>
+              </s:covarianceMatrixXMLList>
+              <s:hybrid>
+                <s:real><s:value>1</s:value><s:unit>\volt</s:unit></s:real>
+                <s:real><s:value>999.999999999999999999999</s:value><s:unit>\milli\volt</s:unit></s:real>
+              </s:hybrid>
+            </digitalCalibrationCertificate>
+            """;
+        var result = DCCSchematron.Validate(source);
+        Assert.That(result.Findings.Where(f => f.Role == "error").Select(f => f.Id),
+                    Is.EquivalentTo(new List<String> { "COV-BOUND", "RANGE-ORDER" }));
+        Assert.That(result.Findings.Single(f => f.Role == "warning").Id, Is.EqualTo("HYBRID-VALUE"));
+        var valid = source.Replace("2E-500", "1e-500", StringComparison.OrdinalIgnoreCase)
+                          .Replace("999.999999999999999999999", "1000", StringComparison.Ordinal);
+        Assert.That(DCCSchematron.Validate(valid).Findings, Is.Empty);
+    }
+
     [TestCase("<digitalCalibrationCertificate/>")]
     [TestCase("<broken>")]
     [TestCase("<!DOCTYPE x><x/>")]

@@ -110,11 +110,18 @@ foreach (var finding in result.Findings)
     Console.WriteLine($"{finding.Id} {finding.Role} {finding.Location} {finding.Message}");
 ```
 
-The 63 rules of the [Vanaheimr profile](DCC/Schemas/v3.4.0/dcc-3.4.0-rc.4.sch)
+The 96 rules of the [Vanaheimr profile](DCC/Schemas/v3.4.0/dcc-3.4.0-rc.4.sch)
 run offline with native C# predicates. The embedded profile supplies messages,
 roles, code lists and spacing selectors. `DCCSchematron.GetProfileSource()`
 returns its source for independent evaluation. Only errors invalidate the
 profile. The evaluator is specific to rc.4 and cannot execute arbitrary XPath.
+
+Metrology checks cover interval boundaries, coverage, real and complex lists,
+uncertainty contributions, correlations, covariance matrices and hybrid units.
+The validator uses exact decimal comparisons for finite values. Covariance
+bounds are pairwise and unit conversion covers selected simple SI units.
+Call `ValidateSchematron()` to detect empty or reversed intervals in a model
+before exchanging it with DCC.TS, which rejects these intervals during parsing.
 
 Use the original XML string for lexical checks or pass an `XDocument`.
 `certificate.ValidateSchematron()` checks the current model's XML representation.
