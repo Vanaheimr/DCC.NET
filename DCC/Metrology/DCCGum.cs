@@ -91,6 +91,19 @@ public sealed partial class DCCGum
     public static DCCGum FromCorrelations(IReadOnlyList<Decimal> standardUncertainties,
                                           IReadOnlyList<IReadOnlyList<Decimal>> correlations)
     {
+        var r = ValidateCorrelations(standardUncertainties, correlations);
+        var n = r.Dimension;
+        var u = standardUncertainties.Select(Scaled).ToArray();
+        var result = new DCCGum(n);
+        for (var i = 0; i < n; i++)
+            for (var j = 0; j < n; j++)
+                result.matrix[i, j] = u[i] * Scaled(r.Columns[i][j].Value) * u[j];
+        return result;
+    }
+
+    internal static DSICovarianceMatrix ValidateCorrelations(IReadOnlyList<Decimal> standardUncertainties,
+                                                              IReadOnlyList<IReadOnlyList<Decimal>> correlations)
+    {
         ArgumentNullException.ThrowIfNull(standardUncertainties);
         ArgumentNullException.ThrowIfNull(correlations);
         var n = standardUncertainties.Count;
@@ -102,13 +115,7 @@ public sealed partial class DCCGum
         // Unit diagonal and PSD imply |r_ij| <= 1.
         if (Enumerable.Range(0, n).Any(i => r.Columns[i][i].Value != 1m) || r.IsPositiveSemidefinite() != true)
             throw new ArgumentException("Invalid correlation matrix.", nameof(correlations));
-
-        var u = standardUncertainties.Select(Scaled).ToArray();
-        var result = new DCCGum(n);
-        for (var i = 0; i < n; i++)
-            for (var j = 0; j < n; j++)
-                result.matrix[i, j] = u[i] * Scaled(r.Columns[i][j].Value) * u[j];
-        return result;
+        return r;
     }
 
     /// <summary>Propagate one row of signed sensitivity coefficients.</summary>

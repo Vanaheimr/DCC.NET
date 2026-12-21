@@ -16,13 +16,16 @@ public sealed record DCCMonteCarloJointResult(
     Decimal CoverageFactor,
     Int32 CoveredTrials)
 {
+    internal static Boolean IsSimpleCoordinate(DSIUnit u)
+        => u.Text == @"\one" || (u.Terms.Count == 1 && u.Terms[0].Numerator == 1 &&
+                                 u.Terms[0].Denominator == 1 && !u.Text.Contains('{'));
+
     private DSIRegionMU Report(IReadOnlyList<DSIUnit> units)
     {
         ArgumentNullException.ThrowIfNull(units);
         if (units.Count != Estimates.Count || units.Any(unit => unit is null))
             throw new ArgumentException("Expected one unit per output.", nameof(units));
-        if (units.Any(u => u.Text != @"\one" &&
-            (u.Terms.Count != 1 || u.Terms[0].Numerator != 1 || u.Terms[0].Denominator != 1 || u.Text.Contains('{'))))
+        if (units.Any(u => !IsSimpleCoordinate(u)))
             throw new ArgumentException("Expected simple coordinate units.", nameof(units));
         if (CoverageFactor < 1m)
             throw new InvalidOperationException("D-SI requires a region coverage factor of at least one.");
@@ -160,7 +163,7 @@ public static partial class DCCMonteCarlo
 
     // Fraction-free elimination retains the pivot columns for all right-hand sides.
     // Zero pivots of a PSD matrix are redundant coordinates.
-    private static Int32 Factor(BigInteger[,] matrix)
+    internal static Int32 Factor(BigInteger[,] matrix)
     {
         var previous = BigInteger.One;
         var rank = 0;
@@ -183,13 +186,13 @@ public static partial class DCCMonteCarlo
         return rank;
     }
 
-    private readonly record struct Ratio(BigInteger N, BigInteger D) : IComparable<Ratio>
+    internal readonly record struct Ratio(BigInteger N, BigInteger D) : IComparable<Ratio>
     {
         public Int32 CompareTo(Ratio other) => (N * other.D).CompareTo(other.N * D);
     }
 
     // Squared distances share the multiplier (M-1)/M. Rank them before rounding.
-    private static Ratio Score(BigInteger[] x, BigInteger[,] matrix, BigInteger[] diagonal, DSIRegionKind region)
+    internal static Ratio Score(BigInteger[] x, BigInteger[,] matrix, BigInteger[] diagonal, DSIRegionKind region)
     {
         var n = BigInteger.Zero;
         var d = BigInteger.One;
@@ -208,7 +211,12 @@ public static partial class DCCMonteCarlo
             else
             {
                 var pivot = matrix[j, j];
-                if (pivot.IsZero) continue;
+                if (pivot.IsZero)
+                {
+                    // External points may lie outside the support of a singular ellipsoid.
+                    if (!w.IsZero) return new Ratio(1, 0);
+                    continue;
+                }
                 // Accumulate the Mahalanobis norm on the affine support.
                 n = (pivot * n + w * w) / d;
                 for (var i = j + 1; i < x.Length; i++)

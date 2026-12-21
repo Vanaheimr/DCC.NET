@@ -73,7 +73,7 @@ public sealed class DCCConformity
                                   tolerance.Upper is { } hi ? Shift(hi, false) : null));
     }
 
-    private static Decimal Probability(BigInteger numerator, BigInteger denominator)
+    internal static Decimal Probability(BigInteger numerator, BigInteger denominator)
         => DCCGum.DivideScaled(numerator * Unit, denominator);
 
     /// <summary>Measurement capability index (section 7.6) for a two-sided tolerance and positive standard uncertainty.</summary>
