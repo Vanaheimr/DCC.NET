@@ -65,7 +65,7 @@ public sealed class DCCGum
 
     private DCCGum(Int32 dimension) => matrix = new BigInteger[dimension, dimension];
 
-    private static BigInteger Scaled(Decimal value)
+    internal static BigInteger Scaled(Decimal value)
     {
         var bits = Decimal.GetBits(value);
         var coefficient = ((BigInteger) (UInt32) bits[2] << 64) |
@@ -162,7 +162,12 @@ public sealed class DCCGum
     internal static Decimal Interpolate(Decimal left, Decimal right, Decimal offset, Decimal span)
     {
         var numerator = Scaled(left) * (Scaled(span) - Scaled(offset)) + Scaled(right) * Scaled(offset);
-        var denominator = Scaled(span);
+        return DivideScaled(numerator, Scaled(span));
+    }
+
+    // The numerator already includes a factor of 10^28.
+    internal static Decimal DivideScaled(BigInteger numerator, BigInteger denominator)
+    {
         var magnitude = BigInteger.Abs(numerator);
         for (var scale = 28; scale >= 0; scale--)
         {
@@ -172,7 +177,7 @@ public sealed class DCCGum
                 return Pack(coefficient, scale, numerator.Sign < 0);
             denominator *= 10;
         }
-        throw new OverflowException("Interpolated value exceeds Decimal range.");
+        throw new OverflowException("Result exceeds Decimal range.");
     }
 
     private static Decimal Pack(BigInteger coefficient, Int32 scale, Boolean negative)
@@ -194,7 +199,28 @@ public sealed class DCCGum
         if (moment.Sign < 0) throw new ArithmeticException("Negative propagated variance.");
         var numerator = moment * BigInteger.Pow(Scaled(k), 2) * S * S;
         var denominator = Denominator * BigInteger.Pow(Scaled(span), 2);
-        var square = numerator / denominator;
+        return RootScaled(numerator, denominator);
+    }
+
+    // The radicand already includes a factor of 10^56.
+    internal static Decimal RootScaled(BigInteger numerator, BigInteger denominator)
+    {
+        var floor = SqrtFloor(numerator / denominator);
+        for (var scale = 28; scale >= 0; scale--)
+        {
+            var rounded = floor;
+            var compare = (4 * numerator).CompareTo(BigInteger.Pow(2 * floor + 1, 2) * denominator);
+            if (compare > 0 || compare == 0 && !floor.IsEven) rounded++;
+            if (rounded.IsZero && !numerator.IsZero) throw new OverflowException("Uncertainty below Decimal range.");
+            if (rounded <= MaxCoefficient) return Pack(rounded, scale, false);
+            floor /= 10;
+            denominator *= 100;
+        }
+        throw new OverflowException("Uncertainty exceeds Decimal range.");
+    }
+
+    internal static BigInteger SqrtFloor(BigInteger square)
+    {
         var floor = BigInteger.One << (Int32) ((square.GetBitLength() + 1) / 2);
         while (floor > 0)
         {
@@ -202,16 +228,6 @@ public sealed class DCCGum
             if (next >= floor) break;
             floor = next;
         }
-        for (var scale = 28; scale >= 0; scale--)
-        {
-            var rounded = floor;
-            var compare = (4 * numerator).CompareTo(BigInteger.Pow(2 * floor + 1, 2) * denominator);
-            if (compare > 0 || compare == 0 && !floor.IsEven) rounded++;
-            if (rounded.IsZero) throw new OverflowException("Uncertainty below Decimal range.");
-            if (rounded <= MaxCoefficient) return Pack(rounded, scale, false);
-            floor /= 10;
-            denominator *= 100;
-        }
-        throw new OverflowException("Uncertainty exceeds Decimal range.");
+        return floor;
     }
 }
