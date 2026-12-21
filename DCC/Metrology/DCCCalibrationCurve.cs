@@ -46,7 +46,7 @@ public readonly record struct DCCCalibrationPoint(
 /// <param name="AppliedCorrection">The interpolated additive correction (<c>-EstimatedSystematicError</c>).</param>
 /// <param name="EstimatedSystematicError">The interpolated systematic error of indication (<c>Indicated - Reference</c>).</param>
 /// <param name="InterpolatedExpandedUncertainty">The expanded calibration uncertainty <c>U_cal</c> interpolated from the DCC curve alone.</param>
-/// <param name="CombinedExpandedUncertainty">The combined expanded uncertainty <c>k * sqrt(u_cal^2 + u_live^2)</c> incorporating any live reading repeatability uncertainty.</param>
+/// <param name="CombinedExpandedUncertainty">The expanded uncertainty of the corrected reading, including live uncertainty and any specified cross terms.</param>
 /// <param name="CoverageFactor">The coverage factor <c>k</c> used for <see cref="CombinedExpandedUncertainty"/>.</param>
 /// <param name="IsExtrapolated"><c>true</c> if the reading fell outside the certified calibration range and linear extrapolation was permitted; <c>false</c> if interpolated within range.</param>
 public sealed record DCCCalibrationEvaluation(
@@ -241,6 +241,20 @@ public sealed class DCCCalibrationCurve
     /// </param>
     public DCCCalibrationEvaluation Evaluate(MetrologicalValue liveIndicatedReading,
                                              Boolean           allowExtrapolation = false)
+        => EvaluateCore(liveIndicatedReading, allowExtrapolation, null, 2m);
+
+    /// <summary>
+    /// Propagate correlated point corrections (sorted by indication) followed by the live reading.
+    /// Indication knots are fixed. At an interior knot use the segment on its right.
+    /// </summary>
+    public DCCCalibrationEvaluation EvaluateCorrelated(MetrologicalValue liveIndicatedReading,
+                                                       IReadOnlyList<IReadOnlyList<Decimal>> correlations,
+                                                       Decimal coverageFactor = 2m, Boolean allowExtrapolation = false)
+        => EvaluateCore(liveIndicatedReading, allowExtrapolation,
+                        correlations ?? throw new ArgumentNullException(nameof(correlations)), coverageFactor);
+
+    private DCCCalibrationEvaluation EvaluateCore(MetrologicalValue liveIndicatedReading, Boolean allowExtrapolation,
+                                                  IReadOnlyList<IReadOnlyList<Decimal>>? correlations, Decimal coverageFactor)
     {
         if (liveIndicatedReading.IsEmpty)
             throw new ArgumentException("Cannot evaluate an empty MetrologicalValue without a unit of measure.", nameof(liveIndicatedReading));
@@ -261,57 +275,66 @@ public sealed class DCCCalibrationCurve
 
         // 2. Locate bounding segment [p0, p1]
         var segIndex = FindSegmentIndex(xCurve);
+        if (correlations is not null && segIndex + 2 < Points.Count && xCurve == Points[segIndex + 1].IndicatedValue)
+            segIndex++;
         var p0       = Points[segIndex];
         var p1       = Points[segIndex + 1];
 
-        var span = p1.IndicatedValue - p0.IndicatedValue;
-        var t    = (xCurve - p0.IndicatedValue) / span;
+        var span   = p1.IndicatedValue - p0.IndicatedValue;
+        var offset = xCurve - p0.IndicatedValue;
 
         // Piecewise-linear interpolation of correction, systematic error, and calibration uncertainty in curve prefix
-        var correctionInCurvePrefix = p0.Correction          + t * (p1.Correction          - p0.Correction);
-        var errorInCurvePrefix      = -correctionInCurvePrefix;
-        var uCalStandardInCurve     = p0.StandardUncertainty + t * (p1.StandardUncertainty - p0.StandardUncertainty);
-        var kCal                    = p0.CoverageFactor == p1.CoverageFactor
-                                          ? p0.CoverageFactor
-                                          : 2m;
-        var expandedCalInCurve      = p0.CoverageFactor == p1.CoverageFactor
-                                          ? p0.ExpandedUncertainty + t * (p1.ExpandedUncertainty - p0.ExpandedUncertainty)
-                                          : uCalStandardInCurve * kCal;
-
-        // Clamp negative extrapolated uncertainty to zero if allowExtrapolation overshoots a steep downward uncertainty slope
-        if (expandedCalInCurve < 0m)
-        {
-            expandedCalInCurve  = 0m;
-            uCalStandardInCurve = 0m;
-        }
-
-        // 3. Scale interpolated quantities back into the live reading's SI prefix so all returned values share one consistent scale
+        var correctionInCurvePrefix = correlations is null
+            ? p0.Correction + offset / span * (p1.Correction - p0.Correction)
+            : DCCGum.Interpolate(p0.Correction, p1.Correction, offset, span);
         var outPrefix         = liveIndicatedReading.Prefix;
         var appliedCorrection = ScaleToPrefix(correctionInCurvePrefix, Prefix, outPrefix);
-        var systematicError   = ScaleToPrefix(errorInCurvePrefix,      Prefix, outPrefix);
-        var interpExpandedU   = ScaleToPrefix(expandedCalInCurve,      Prefix, outPrefix);
-        var uCalOut           = ScaleToPrefix(uCalStandardInCurve,     Prefix, outPrefix);
+        var systematicError   = -appliedCorrection;
 
-        // 4. Combine curve standard uncertainty with any live reading repeatability uncertainty in quadrature per GUM
-        Decimal combinedExpandedU;
-        if (liveIndicatedReading.Uncertainty is { Value: > 0m } liveMu)
+        Decimal kCal, interpExpandedU, combinedExpandedU;
+        if (correlations is not null)
         {
-            var uLive             = liveMu.StandardUncertainty;
-            var combinedStandard  = DecimalSqrt(uCalOut * uCalOut + uLive * uLive);
-            combinedExpandedU     = combinedStandard * kCal;
+            kCal = coverageFactor;
+            var inputs = Points.Select(p => ScaleToPrefix(p.StandardUncertainty, Prefix, outPrefix))
+                               .Append(liveIndicatedReading.Uncertainty?.StandardUncertainty ?? 0m).ToArray();
+            var model = DCCGum.FromCorrelations(inputs, correlations);
+            // y = x + C(x). The live derivative is the slope of the reference chord.
+            var weights = new Decimal[Points.Count + 1];
+            weights[segIndex]     = p1.IndicatedValue - xCurve;
+            weights[segIndex + 1] = xCurve - p0.IndicatedValue;
+            var corrected = (Decimal[]) weights.Clone();
+            corrected[^1] = p1.ReferenceValue - p0.ReferenceValue;
+            var moments = model.Moments([weights, corrected], kCal);
+            interpExpandedU   = DCCGum.Root(moments[0, 0], kCal, span);
+            combinedExpandedU = DCCGum.Root(moments[1, 1], kCal, span);
         }
         else
         {
+            // Preserve the original linear interpolation of standard uncertainty.
+            var t = offset / span;
+            var sameK = p0.CoverageFactor == p1.CoverageFactor;
+            kCal = sameK ? p0.CoverageFactor : 2m;
+            var u = p0.StandardUncertainty + t * (p1.StandardUncertainty - p0.StandardUncertainty);
+            var expanded = sameK ? p0.ExpandedUncertainty + t * (p1.ExpandedUncertainty - p0.ExpandedUncertainty)
+                                 : u * kCal;
+            if (expanded < 0m) expanded = u = 0m;
+            interpExpandedU = ScaleToPrefix(expanded, Prefix, outPrefix);
             combinedExpandedU = interpExpandedU;
+            if (liveIndicatedReading.Uncertainty is { Value: > 0m } liveMu)
+            {
+                var uCal = ScaleToPrefix(u, Prefix, outPrefix);
+                var uLive = liveMu.StandardUncertainty;
+                combinedExpandedU = DecimalSqrt(uCal * uCal + uLive * uLive) * kCal;
+            }
         }
 
         var correctedScalar = liveIndicatedReading.Value + appliedCorrection;
-        MeasurementUncertainty? outUncertainty = combinedExpandedU > 0m || liveIndicatedReading.Uncertainty.HasValue
+        MeasurementUncertainty? outUncertainty = correlations is not null || combinedExpandedU > 0m || liveIndicatedReading.Uncertainty.HasValue
             ? new MeasurementUncertainty(
                 Value:               combinedExpandedU,
                 CoverageFactor:      kCal,
-                CoverageProbability: kCal == 2m ? 0.95 : null,
-                Distribution:        UncertaintyDistribution.Normal)
+                CoverageProbability: correlations is null && kCal == 2m ? 0.95 : null,
+                Distribution:        correlations is null ? UncertaintyDistribution.Normal : UncertaintyDistribution.Unspecified)
             : null;
 
         var correctedMv = new MetrologicalValue(correctedScalar, Unit, outPrefix, outUncertainty);

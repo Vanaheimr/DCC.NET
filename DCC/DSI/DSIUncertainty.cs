@@ -656,7 +656,8 @@ public sealed record DSICovarianceMatrix
                             : DSIXmlFormatting.JoinXmlList(col.Select(c => c.Unit.Text)))))));
     }
 
-    internal static Boolean TryParse(XElement element, [NotNullWhen(true)] out DSICovarianceMatrix? matrix)
+    /// <summary>Reads a structured D-SI covariance matrix.</summary>
+    public static Boolean TryParse(XElement element, [NotNullWhen(true)] out DSICovarianceMatrix? matrix)
     {
         matrix = null;
         var si = DCCSchema.SINamespace;
@@ -691,7 +692,8 @@ public sealed record DSICovarianceMatrix
         return true;
     }
 
-    internal static Boolean TryParseXmlList(XElement element, [NotNullWhen(true)] out DSICovarianceMatrix? matrix)
+    /// <summary>Reads a compact XML-list D-SI covariance matrix.</summary>
+    public static Boolean TryParseXmlList(XElement element, [NotNullWhen(true)] out DSICovarianceMatrix? matrix)
     {
         matrix = null;
         var si = DCCSchema.SINamespace;

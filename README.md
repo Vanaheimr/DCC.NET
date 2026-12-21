@@ -147,6 +147,48 @@ for an inconclusive one, including XML containing `NaN` or requiring more than
 for negative variance, asymmetry or pairwise bounds take precedence.
 Compact XML shares identical units within each column.
 
+### Propagate correlated measurement uncertainties
+
+The first-order law in [JCGM 100:2008, section 5.2](https://www.bipm.org/documents/20126/20763265/JCGM_100_2008_E.pdf/cb0ef43f-baa5-11cf-3f85-4dcd86f77bd6#page=33)
+uses the signed sensitivities at the operating point. Each row of the Jacobian
+defines one output. The joint result retains the cross-covariances in
+`J U Jᵀ` as described in [JCGM 102:2011](https://www.bipm.org/documents/20126/2071204/JCGM_102_2011_E.pdf).
+For example, at 12 V and 2 A the gradients of power and resistance are
+`[2, 12]` and `[0.5, -3]`. With standard uncertainties of 0.1 V and 0.02 A
+and correlation −0.25, the variances are 0.0736 W² and 0.0076 Ω².
+Their covariance is −0.0044 W·Ω.
+
+```csharp
+var model = DCCGum.FromCorrelations([0.1m, 0.02m], [[1m, -0.25m], [-0.25m, 1m]]);
+var power = model.Propagate([2m, 12m], coverageFactor: 2.5m);
+var joint = model.PropagateMany([[2m, 12m], [0.5m, -3m]]);
+var cross = joint.Covariance(0, 1);
+```
+
+Use `DCCGum.FromCovariance(matrix)` for a `DSICovarianceMatrix`.
+Products and sums use exact integer arithmetic. Standard and expanded
+uncertainties round independently to `Decimal`. Use `ExactVariance` or
+`ExactCovariance(i, j)` for invariant decimal strings when a squared value
+exceeds the precision or range of `Decimal`. An unrepresentable nonzero
+magnitude that would round to zero raises `OverflowException`.
+
+The covariance and correlation constructors require a symmetric positive
+semidefinite matrix. Singular matrices are valid. Correlations require a
+unit diagonal even for inputs of zero uncertainty. Use the same input order
+throughout and express each derivative in the units of the corresponding
+coordinate, including any prefix conversion. An indeterminate D-SI unit
+comparison is an error. The default expansion factor is 2. A factor alone
+does not determine a coverage probability or distribution.
+
+For calibration curves, `EvaluateCorrelated(live, correlations, k)` expects one row
+and column per point correction in increasing indication order, followed by
+the live reading. The knot positions are fixed. Within the selected segment
+the sensitivities are `1 − t`, `t` and `Δreference / Δindication`.
+At an interior knot the segment on the right supplies the slope. The reported
+calibration uncertainty holds the reading fixed, while the combined uncertainty
+includes the live contribution and all its cross terms. Extrapolation requires
+explicit opt-in. The original `Evaluate` method retains its interpolation model.
+
 ### 2. Multi-Point Calibration Curve Evaluation (`DCCCalibrationCurve`) on Live CBOR Tag `44252` Telemetry
 
 ```csharp
