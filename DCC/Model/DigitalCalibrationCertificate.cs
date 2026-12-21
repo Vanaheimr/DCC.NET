@@ -231,6 +231,10 @@ public sealed partial record DigitalCalibrationCertificate
     public DCCValidationResult Validate()
         => DCCSchema.Validate(ToXDocument());
 
+    /// <summary>Evaluates the Vanaheimr Schematron profile on this certificate's XML representation.</summary>
+    public DCCSchematronResult ValidateSchematron()
+        => DCCSchematron.Validate(ToXDocument());
+
     /// <summary>
     /// Projects all measurement quantities of this certificate into a <see cref="DCCMetrologyProjection"/>
     /// (wire-compatible with <c>projectCertificateToJson</c> in <c>DCC.TS</c>).
