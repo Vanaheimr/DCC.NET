@@ -614,6 +614,15 @@ public sealed record DSICovarianceMatrix
         Columns = cols;
     }
 
+    /// <summary>
+    /// Checks symmetry and positive semidefiniteness exactly, including singular matrices.
+    /// Returns null if the component units cannot be compared.
+    /// </summary>
+    public Boolean? IsPositiveSemidefinite()
+        => CovarianceCheck.PositiveSemidefinite(Columns.Select(col => col.Select(c =>
+               new CovarianceCell(DSIExactDecimal.Parse(DSIXmlFormatting.FormatDecimal(c.Value)), c.Unit.Text)
+           ).ToArray()).ToArray());
+
     /// <summary>Serializes as <c>&lt;si:covarianceMatrix&gt;</c>.</summary>
     public XElement ToXml()
     {
@@ -642,7 +651,9 @@ public sealed record DSICovarianceMatrix
                     new XElement(
                         si + "covarianceXMLList",
                         new XElement(si + "valueXMLList", DSIXmlFormatting.JoinXmlList(col.Select(c => DSIXmlFormatting.FormatDecimal(c.Value)))),
-                        new XElement(si + "unitXMLList",  DSIXmlFormatting.JoinXmlList(col.Select(c => c.Unit.Text)))))));
+                        new XElement(si + "unitXMLList", col.All(c => c.Unit.Text == col[0].Unit.Text)
+                            ? col[0].Unit.Text
+                            : DSIXmlFormatting.JoinXmlList(col.Select(c => c.Unit.Text)))))));
     }
 
     internal static Boolean TryParse(XElement element, [NotNullWhen(true)] out DSICovarianceMatrix? matrix)

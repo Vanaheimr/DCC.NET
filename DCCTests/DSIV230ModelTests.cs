@@ -6,6 +6,37 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests;
 [TestFixture]
 public sealed class DSIV230ModelTests
 {
+    [Test]
+    public void ChecksFullCovarianceExactlyWithoutChangingEntries()
+    {
+        static DSICovarianceMatrix Matrix(params Decimal[][] columns)
+            => new(columns.Select(col => col.Select(v => new DSICovarianceComponent(v, @"\volt\tothe{2}"))));
+        static DSICovarianceMatrix Equicorrelation(Decimal x)
+            => Matrix([1, x, x], [x, 1, x], [x, x, 1]);
+
+        Assert.That(Equicorrelation(-0.4999999999999999999999999999m).IsPositiveSemidefinite(), Is.True);
+        var singular = Equicorrelation(-0.5000m);
+        var before = singular.ToXmlList();
+        Assert.That(singular.IsPositiveSemidefinite(), Is.True);
+        Assert.That(XNode.DeepEquals(singular.ToXmlList(), before), Is.True);
+        Assert.That(Equicorrelation(-0.5000000000000000000000000001m).IsPositiveSemidefinite(), Is.False);
+        Assert.That(Matrix([0, 0, 0], [0, 4, 2], [0, 2, 1]).IsPositiveSemidefinite(), Is.True);
+        Assert.That(Matrix([4, 2, 0], [2, 1, 1], [0, 1, 2]).IsPositiveSemidefinite(), Is.False);
+        Assert.That(Matrix([1, 0], [1, 1]).IsPositiveSemidefinite(), Is.False);
+        Assert.That(Matrix([-1]).IsPositiveSemidefinite(), Is.False);
+        Assert.That(Matrix([0]).IsPositiveSemidefinite(), Is.True);
+    }
+
+    [Test]
+    public void CovarianceVerdictRequiresComparableUnits()
+    {
+        var v = new DSICovarianceComponent(1, @"\volt\tothe{2}");
+        var a = new DSICovarianceComponent(1, @"\ampere\tothe{2}");
+        var cross = new DSICovarianceComponent(1, @"\volt\ampere");
+        Assert.That(new DSICovarianceMatrix([[v, cross], [cross, a]]).IsPositiveSemidefinite(), Is.True);
+        Assert.That(new DSICovarianceMatrix([[v, a], [a, a]]).IsPositiveSemidefinite(), Is.Null);
+    }
+
     private static String MinimalExamplePath
         => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", "minimal_v3.4.0.xml");
 

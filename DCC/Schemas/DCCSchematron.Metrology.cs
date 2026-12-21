@@ -1,47 +1,9 @@
-using System.Globalization;
-using System.Numerics;
 using System.Xml.Linq;
 
 namespace org.GraphDefined.Vanaheimr.DCC;
 
 public static partial class DCCSchematron
 {
-    // Keep the exponent separate so comparing distant orders of magnitude does
-    // not require constructing a huge power of ten. Null denotes an unknown value.
-    private readonly record struct Exact(BigInteger N, BigInteger Exponent)
-    {
-        internal static Exact? Parse(String? value, Int32 shift = 0)
-        {
-            if (String.IsNullOrEmpty(value))
-                return null;
-            var parts = value.Split(['e', 'E']);
-            if (parts.Length > 2 || !DecimalPattern().IsMatch(parts[0]))
-                return null;
-            BigInteger power = 0;
-            if (parts.Length == 2 && !BigInteger.TryParse(parts[1], NumberStyles.AllowLeadingSign,
-                                                          CultureInfo.InvariantCulture, out power))
-                return null;
-            var dot = parts[0].IndexOf('.');
-            var scale = dot < 0 ? 0 : parts[0].Length - dot - 1;
-            var n = BigInteger.Parse(parts[0].Replace(".", "", StringComparison.Ordinal), CultureInfo.InvariantCulture);
-            return new Exact(n, power + shift - scale);
-        }
-
-        internal Exact Times(Exact other)
-            => new(N * other.N, Exponent + other.Exponent);
-
-        internal Int32 Order(Exact other)
-        {
-            if (N.Sign != other.N.Sign || N.IsZero)
-                return N.Sign.CompareTo(other.N.Sign);
-            var x = BigInteger.Abs(N).ToString(CultureInfo.InvariantCulture);
-            var y = BigInteger.Abs(other.N).ToString(CultureInfo.InvariantCulture);
-            var delta = Exponent + x.Length - other.Exponent - y.Length;
-            return N.Sign * (delta.IsZero ? Math.Sign(String.CompareOrdinal(x.PadRight(y.Length, '0'), y.PadRight(x.Length, '0')))
-                                          : delta.Sign);
-        }
-    }
-
     private static String[] Fields(XElement? el, params ReadOnlySpan<String> names)
     {
         if (el is null)
@@ -70,7 +32,7 @@ public static partial class DCCSchematron
             var empty = false;
             for (var i = 0; i < lo.Length; i++)
             {
-                if (Exact.Parse(lo[i]) is not { } a || Exact.Parse(hi[i]) is not { } b) continue;
+                if (DSIExactDecimal.Parse(lo[i]) is not { } a || DSIExactDecimal.Parse(hi[i]) is not { } b) continue;
                 var order = a.Order(b);
                 reversed |= order > 0;
                 empty |= open && order == 0;
@@ -99,11 +61,11 @@ public static partial class DCCSchematron
         var outside = false;
         for (var i = 0; i < size; i++)
         {
-            if (Exact.Parse(low[low.Length == 1 ? 0 : i]) is not { } a ||
-                Exact.Parse(high[high.Length == 1 ? 0 : i]) is not { } b)
+            if (DSIExactDecimal.Parse(low[low.Length == 1 ? 0 : i]) is not { } a ||
+                DSIExactDecimal.Parse(high[high.Length == 1 ? 0 : i]) is not { } b)
                 continue;
             if (a.Order(b) > 0) reversed = true;
-            else if (Exact.Parse(readings.ElementAtOrDefault(i)) is { } x && (x.Order(a) < 0 || x.Order(b) > 0))
+            else if (DSIExactDecimal.Parse(readings.ElementAtOrDefault(i)) is { } x && (x.Order(a) < 0 || x.Order(b) > 0))
                 outside = true;
         }
         if (reversed) report("MU-ORDER");
@@ -129,16 +91,14 @@ public static partial class DCCSchematron
             report("COMPLEX-UNITS");
     }
 
-    private readonly record struct Cell(Exact? Value, String? Unit);
-
-    private static IEnumerable<Cell> Column(XElement column)
+    private static IEnumerable<CovarianceCell> Column(XElement column)
     {
         foreach (var chunk in column.Elements())
         {
             var units = Fields(chunk, "unit", "unitXMLList");
             var values = Fields(chunk, "value", "valueXMLList");
             for (var i = 0; i < values.Length; i++)
-                yield return new Cell(Exact.Parse(values[i]), units.ElementAtOrDefault(units.Length == 1 ? 0 : i));
+                yield return new CovarianceCell(DSIExactDecimal.Parse(values[i]), units.ElementAtOrDefault(units.Length == 1 ? 0 : i));
         }
     }
 
@@ -185,6 +145,12 @@ public static partial class DCCSchematron
         if (negative) report("COV-DIAGONAL");
         if (asymmetric) report("COV-SYMMETRY");
         if (impossible) report("COV-BOUND");
+        if (!negative && !asymmetric && !impossible)
+        {
+            var psd = CovarianceCheck.PositiveSemidefinite(columns);
+            if (psd is null) report("COV-PSD-UNKNOWN");
+            else if (!psd.Value) report("COV-PSD");
+        }
     }
 
     private static readonly Dictionary<String, Int32> PrefixShifts = new(StringComparer.Ordinal)
@@ -207,7 +173,7 @@ public static partial class DCCSchematron
         }
         var units = new HashSet<String>(StringComparer.Ordinal);
         var dimensions = new HashSet<String>(StringComparer.Ordinal);
-        var values = new List<Exact>();
+        var values = new List<DSIExactDecimal>();
         foreach (var item in items)
         {
             if (item.Element(S + "unit") is not { } unit) continue;
@@ -220,7 +186,7 @@ public static partial class DCCSchematron
                                   "hertz" or "gram" or "kelvin" or "pascal" or "joule" or "newton"))
                 continue;
             dimensions.Add(parts[^1]);
-            if (Exact.Parse(Fields(item, "value").FirstOrDefault(), shift) is { } value)
+            if (DSIExactDecimal.Parse(Fields(item, "value").FirstOrDefault(), shift) is { } value)
                 values.Add(value);
         }
         if (!units.Any(u => u.StartsWith('\\'))) report("HYBRID-SI");
@@ -254,7 +220,7 @@ public static partial class DCCSchematron
                 if (coordinates.Length != 2 || coordinates[0] == coordinates[1]) report("COMPLEX-IDS");
                 break;
             case "valueMagnitude" or "valueMagnitudeXMLList":
-                if (Tokens(el.Value).Any(v => Exact.Parse(v)?.N.Sign < 0)) report("POLAR-SIGN");
+                if (Tokens(el.Value).Any(v => DSIExactDecimal.Parse(v)?.N.Sign < 0)) report("POLAR-SIGN");
                 break;
             case "dependenciesMU" or "correlations":
                 var dependency = el.Name.LocalName == "dependenciesMU";

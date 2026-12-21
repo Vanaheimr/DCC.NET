@@ -362,7 +362,7 @@ public static partial class DCCSchematron
         if (el is null)
             return null;
         var value = Normalize(el.Value);
-        if (!DecimalPattern().IsMatch(value))
+        if (!DSIExactDecimal.DecimalPattern().IsMatch(value))
             return null;
         var dot = value.IndexOf('.');
         return (BigInteger.Parse(value.Replace(".", "", StringComparison.Ordinal), CultureInfo.InvariantCulture),
@@ -410,9 +410,6 @@ public static partial class DCCSchematron
 
     [GeneratedRegex(@"^-[0.]*[1-9]")]
     private static partial Regex NegativePattern();
-
-    [GeneratedRegex(@"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z")]
-    private static partial Regex DecimalPattern();
 
     [GeneratedRegex(@"^(-?[0-9]{4,})-([0-9]{2})-([0-9]{2})(?:Z|([+-])([0-9]{2}):([0-9]{2}))?\z")]
     private static partial Regex DatePattern();

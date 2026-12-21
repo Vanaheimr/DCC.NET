@@ -110,7 +110,7 @@ foreach (var finding in result.Findings)
     Console.WriteLine($"{finding.Id} {finding.Role} {finding.Location} {finding.Message}");
 ```
 
-The 96 rules of the [Vanaheimr profile](DCC/Schemas/v3.4.0/dcc-3.4.0-rc.4.sch)
+The 98 rules of the [Vanaheimr profile](DCC/Schemas/v3.4.0/dcc-3.4.0-rc.4.sch)
 run offline with native C# predicates. The embedded profile supplies messages,
 roles, code lists and spacing selectors. `DCCSchematron.GetProfileSource()`
 returns its source for independent evaluation. Only errors invalidate the
@@ -118,8 +118,8 @@ profile. The evaluator is specific to rc.4 and cannot execute arbitrary XPath.
 
 Metrology checks cover interval boundaries, coverage, real and complex lists,
 uncertainty contributions, correlations, covariance matrices and hybrid units.
-The validator uses exact decimal comparisons for finite values. Covariance
-bounds are pairwise and unit conversion covers selected simple SI units.
+The validator uses exact decimal comparisons for finite values and checks
+the entire covariance matrix for positive semidefiniteness.
 Call `ValidateSchematron()` to detect empty or reversed intervals in a model
 before exchanging it with DCC.TS, which rejects these intervals during parsing.
 
@@ -128,6 +128,24 @@ Use the original XML string for lexical checks or pass an `XDocument`.
 Malformed XML, DTDs and foreign roots raise `XmlException`. Run `DCCSchema.Validate`
 separately for structure and datatypes. A Schematron verdict alone cannot
 establish XSD validity, signature validity or PTB certification.
+
+### Check a covariance matrix
+
+```csharp
+var one = new DSICovarianceComponent(1m, @"\one");
+var minus = new DSICovarianceComponent(-1m, @"\one");
+var matrix = new DSICovarianceMatrix([[one, one, one], [one, one, minus], [one, minus, one]]);
+Boolean? psd = matrix.IsPositiveSemidefinite(); // false despite valid pairwise bounds
+```
+
+The method uses exact integer elimination and accepts singular positive
+semidefinite matrices. It returns `null` when units cannot be compared.
+Use equal units or literal products of the simple coordinate units.
+Schematron reports `COV-PSD` for a failed full check and `COV-PSD-UNKNOWN`
+for an inconclusive one, including XML containing `NaN` or requiring more than
+4,096 places of relative decimal scaling after normalization. Specific errors
+for negative variance, asymmetry or pairwise bounds take precedence.
+Compact XML shares identical units within each column.
 
 ### 2. Multi-Point Calibration Curve Evaluation (`DCCCalibrationCurve`) on Live CBOR Tag `44252` Telemetry
 
