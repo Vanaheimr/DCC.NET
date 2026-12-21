@@ -122,8 +122,8 @@ public sealed class DCCMonteCarloSampler(UInt64 seed)
     }
 }
 
-/// <summary>Scalar Monte Carlo propagation according to JCGM 101:2008 (GUM Supplement 1).</summary>
-public static class DCCMonteCarlo
+/// <summary>Scalar and vector Monte Carlo propagation under GUM Supplements 1 and 2.</summary>
+public static partial class DCCMonteCarlo
 {
     private static readonly BigInteger Scale = BigInteger.Pow(10, 28);
 
