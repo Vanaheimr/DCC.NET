@@ -151,6 +151,12 @@ public sealed class DCCSigningCredential : IDisposable
     /// <summary>Gets an optional raw binary COSE <c>kid</c> (protected header label <c>4</c>) for <see cref="DCCMcborSignature"/>.</summary>
     public Byte[]? KeyId { get; init; }
 
+    /// <summary>
+    /// Gets or sets how <see cref="DCCMcborSignature"/> binds <see cref="Certificate"/> to the signature.
+    /// XML signatures do not use this setting.
+    /// </summary>
+    public DCCCertificateBinding CertificateBinding { get; set; } = DCCCertificateBinding.X5Chain;
+
     private DCCSigningCredential(RSA?              rsa,
                                  ECDsa?            ecdsa,
                                  MLDsa?            mldsa,

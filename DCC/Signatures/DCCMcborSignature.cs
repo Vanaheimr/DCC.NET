@@ -33,6 +33,9 @@ public sealed record DCCMcborSingleSignatureInfo(
 
     /// <summary>Gets the optional raw binary COSE <c>kid</c> (header label <c>4</c>) bytes, when present.</summary>
     public Byte[]? KeyIdBytes { get; init; }
+
+    /// <summary>Gets how a valid signature binds its X.509 certificate, or <c>null</c> without a bound certificate.</summary>
+    public DCCCertificateBinding? CertificateBinding { get; init; }
 }
 
 /// <summary>
@@ -75,7 +78,7 @@ public sealed record DCCMcborSignatureVerificationResult : DCCVerificationResult
     /// <summary>Gets per-signature verification details (COSE algorithm identifier, family, key ID, signer subject, validity).</summary>
     public IReadOnlyList<DCCMcborSingleSignatureInfo> Signatures { get; }
 
-    /// <summary>Gets the X.509 leaf certificate subjects extracted from COSE <c>x5chain</c> (header label <c>33</c>), if any.</summary>
+    /// <summary>Gets the subjects of the X.509 leaf certificates that valid signatures bind (RFC 9360), if any.</summary>
     public IReadOnlyList<String> SignerSubjects { get; }
 
     /// <summary>Gets any deterministic CBOR, header, cryptographic signature, or policy error messages.</summary>
@@ -112,8 +115,6 @@ public static class DCCMcborSignature
     private const Int64 HeaderLabelAlg         = 1;
     private const Int64 HeaderLabelContentType = 3;
     private const Int64 HeaderLabelKid         = 4;
-    private const Int64 HeaderLabelX5Chain     = 33;
-    private const Int64 HeaderLabelX5T         = 34;
     private const String HeaderLabelSpki       = "spki";
 
     // COSE Algorithm Identifiers (IANA COSE Algorithms / RFC 9053 / RFC 8230 / RFC 8812 / RFC 9964)
@@ -294,7 +295,7 @@ public static class DCCMcborSignature
             throw new FormatException(bodyProtErr ?? "Invalid COSE_Sign body_protected header.");
 
         if (bodyUnprotVal.Kind != CBORValueKind.Map || MapContainsAlgHeader(bodyUnprotVal.AsMap()) ||
-            HasCertificateHeader(bodyUnprotVal.AsMap()))
+            DCCMcborCertificateHeaders.ArePresent(bodyUnprotVal.AsMap()))
             throw new FormatException("Invalid COSE_Sign body_unprotected header.");
 
         if (payloadVal.Kind != CBORValueKind.ByteString)
@@ -393,30 +394,15 @@ public static class DCCMcborSignature
         if (kidBytes is { Length: > 0 })
             signProtEntries.Add(new(CBORValue.FromInt64(HeaderLabelKid), CBORValue.FromBytes(kidBytes)));
 
-        if (credential.Certificate is { } leaf)
-        {
-            if (!leaf.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(spkiBytes))
-                throw new ArgumentException("The x5chain leaf does not match the signing key.", nameof(credential));
-            var chain = new List<CBORValue> { CBORValue.FromBytes(leaf.RawData) };
-            if (issuers is not null)
-            {
-                foreach (var issuer in issuers)
-                {
-                    ArgumentNullException.ThrowIfNull(issuer);
-                    chain.Add(CBORValue.FromBytes(issuer.RawData));
-                }
-            }
-            signProtEntries.Add(new(CBORValue.FromInt64(HeaderLabelX5Chain),
-                                    chain.Count == 1 ? chain[0] : CBORValue.FromArray(chain)));
-        }
+        var unprotEntries = new List<KeyValuePair<CBORValue, CBORValue>>(2);
+        if (includeSpki)
+            unprotEntries.Add(new(CBORValue.FromText(HeaderLabelSpki), CBORValue.FromBytes(spkiBytes)));
+
+        DCCMcborCertificateHeaders.Add(credential, spkiBytes, signProtEntries, unprotEntries, issuers);
 
         var signProtectedBytes = CBORValue.FromMap(signProtEntries).ToByteArray(CBORWriterOptions.Canonical);
         var sigStructureBytes  = EncodeSigStructure(bodyProtectedBytes, signProtectedBytes, externalAadBytes, payloadBytes);
         var rawSignatureBytes  = ComputeCoseSignatureBytes(credential, sigStructureBytes);
-
-        var unprotEntries = new List<KeyValuePair<CBORValue, CBORValue>>(1);
-        if (includeSpki)
-            unprotEntries.Add(new(CBORValue.FromText(HeaderLabelSpki), CBORValue.FromBytes(spkiBytes)));
 
         return CBORValue.FromArray([
             CBORValue.FromBytes(signProtectedBytes),
@@ -474,16 +460,33 @@ public static class DCCMcborSignature
                                                              ReadOnlySpan<Byte>               externalAad = default)
         => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters());
 
+    /// <summary>
+    /// Verifies all <c>COSE_Signature</c> entries on a signed <c>mCBOR-DCC</c> (<c>COSE_Sign</c>, Tag <c>98</c>) envelope
+    /// with an explicit <see cref="DCCCertificatePolicy"/>, against a set of trusted verification keys
+    /// (or embedded keys when <paramref name="trustedKeys"/> is <c>null</c>).
+    /// All other overloads default to <see cref="DCCCertificatePolicy.RequireBindingWhenPresent"/>.
+    /// </summary>
+    public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte>               signedMcborBytes,
+                                                             IEnumerable<DCCVerificationKey>? trustedKeys,
+                                                             DCCCertificatePolicy             certificatePolicy,
+                                                             DCCSignaturePolicy               policy      = DCCSignaturePolicy.RequireAllPresentValid,
+                                                             ReadOnlySpan<Byte>               externalAad = default,
+                                                             DCCResourceLimits?               limits      = null)
+        => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters(),
+                      limits: limits, certificatePolicy: certificatePolicy);
+
     /// <summary>Verify the original COSE envelope and optionally validate the decoded DCC.
     /// Schematron implies XSD. Only a null key list permits embedded-key verification.</summary>
     public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte>               signedMcborBytes,
                                                              IEnumerable<DCCVerificationKey>? trustedKeys,
                                                              Boolean                          validateSchema,
                                                              Boolean                          validateSchematron,
-                                                             DCCSignaturePolicy               policy      = DCCSignaturePolicy.RequireAllPresentValid,
-                                                             ReadOnlySpan<Byte>               externalAad = default,
-                                                             DCCResourceLimits? limits = null)
-        => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters(), validateSchema, validateSchematron, limits);
+                                                             DCCSignaturePolicy               policy            = DCCSignaturePolicy.RequireAllPresentValid,
+                                                             ReadOnlySpan<Byte>               externalAad       = default,
+                                                             DCCResourceLimits?               limits            = null,
+                                                             DCCCertificatePolicy             certificatePolicy = DCCCertificatePolicy.RequireBindingWhenPresent)
+        => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters(),
+                      validateSchema, validateSchematron, limits, certificatePolicy);
 
     /// <summary>Verifies a signed <c>mCBOR-DCC</c> envelope using a trusted <see cref="ECDsa"/> public key.</summary>
     public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte> signedMcborBytes,
@@ -609,14 +612,18 @@ public static class DCCMcborSignature
                                                                    DCCSignaturePolicy               policy,
                                                                    ReadOnlySpan<Byte>               externalAad,
                                                                    EmbeddedMcborKeyImporters        importers,
-                                                                   Boolean                          validateSchema = false,
+                                                                   Boolean                          validateSchema     = false,
                                                                    Boolean                          validateSchematron = false,
-                                                                   DCCResourceLimits? limits = null)
+                                                                   DCCResourceLimits?               limits             = null,
+                                                                   DCCCertificatePolicy             certificatePolicy  = DCCCertificatePolicy.RequireBindingWhenPresent)
     {
+        if (!Enum.IsDefined(certificatePolicy))
+            throw new ArgumentOutOfRangeException(nameof(certificatePolicy));
+
         try
         {
-            return VerifyBounded(signedMcborBytes, trustedKeys, policy, externalAad, importers, validateSchema, validateSchematron,
-                                 limits ?? DCCResourceLimits.Default);
+            return VerifyBounded(signedMcborBytes, trustedKeys, policy, externalAad, importers,
+                                 validateSchema, validateSchematron, limits ?? DCCResourceLimits.Default, certificatePolicy);
         }
         catch (DCCLimitException ex)
         {
@@ -631,7 +638,8 @@ public static class DCCMcborSignature
                                                                      EmbeddedMcborKeyImporters        importers,
                                                                      Boolean                          validateSchema,
                                                                      Boolean                          validateSchematron,
-                                                                     DCCResourceLimits limits)
+                                                                     DCCResourceLimits                limits,
+                                                                     DCCCertificatePolicy             certificatePolicy)
     {
         var errors      = new List<String>();
         var subjects    = new List<String>();
@@ -707,7 +715,7 @@ public static class DCCMcborSignature
             errors.Add("COSE_Sign body_unprotected header must be a CBOR map.");
         else if (MapContainsAlgHeader(bodyUnprotVal.AsMap()))
             errors.Add("COSE_Sign body_unprotected header MUST NOT contain an 'alg' parameter.");
-        else if (HasCertificateHeader(bodyUnprotVal.AsMap()))
+        else if (DCCMcborCertificateHeaders.ArePresent(bodyUnprotVal.AsMap()))
             errors.Add("COSE x5chain and x5t must identify an individual signer.");
 
         if (payloadVal.Kind != CBORValueKind.ByteString)
@@ -750,6 +758,7 @@ public static class DCCMcborSignature
                 externalAadBytes:   externalAadBytes,
                 trustedList:        trustedList,
                 importers:          importers,
+                certificatePolicy:  certificatePolicy,
                 subjects:           subjects,
                 limits:             limits,
                 remaining:          ref remaining);
@@ -769,8 +778,10 @@ public static class DCCMcborSignature
                                                                          Byte[]                     externalAadBytes,
                                                                          DCCVerificationKey[]?      trustedList,
                                                                          EmbeddedMcborKeyImporters  importers,
+                                                                         DCCCertificatePolicy       certificatePolicy,
                                                                          List<String>               subjects,
-                                                                         DCCResourceLimits limits, ref Int32 remaining)
+                                                                         DCCResourceLimits          limits,
+                                                                         ref Int32                  remaining)
     {
         if (sigEntry.Kind != CBORValueKind.Array || sigEntry.AsArray().Count != 3)
         {
@@ -875,8 +886,9 @@ public static class DCCMcborSignature
             };
         }
 
-        if (!TryReadCertificate(signProtMap, unprotMap, resolvedAlg.Primitive == CosePrimitiveKind.HashMlDsa,
-                                out var embeddedCert, out var x5Err))
+        if (!DCCMcborCertificateHeaders.TryRead(signProtMap, unprotMap, certificatePolicy,
+                                                resolvedAlg.Primitive == CosePrimitiveKind.HashMlDsa,
+                                                out var embeddedCert, out var binding, out var x5Err))
         {
             return new DCCMcborSingleSignatureInfo(
                 index, kidText, resolvedAlg.DisplayId, resolvedAlg.Family, false, null,
@@ -888,7 +900,8 @@ public static class DCCMcborSignature
 
         using (embeddedCert)
         {
-            var signerSubj = embeddedCert?.Subject;
+            // The subject of an unbound certificate says nothing about the signer.
+            var signerSubj = binding is null ? null : embeddedCert?.Subject;
             var signatureBytes = sigBytesVal.AsBytes();
             if (resolvedAlg.ExpectedSignatureLength is { } expectedLen && signatureBytes.Length != expectedLen)
             {
@@ -1023,6 +1036,7 @@ public static class DCCMcborSignature
                 sigOk ? signerSubj : null,
                 sigOk ? null : keyErr)
             {
+                CertificateBinding = sigOk ? binding : null,
                 KeyIdBytes = kidBytes,
                 Unavailable = unavailable,
                 TrustedKeyIndex = sigOk ? trustedKeyIndex : null
@@ -1562,7 +1576,7 @@ public static class DCCMcborSignature
         }
 
         var map = decoded.AsMap();
-        if (HasCertificateHeader(map))
+        if (DCCMcborCertificateHeaders.ArePresent(map))
         {
             error = "COSE x5chain and x5t must identify an individual signer.";
             return false;
@@ -1624,9 +1638,6 @@ public static class DCCMcborSignature
         return false;
     }
 
-    private static Boolean HasCertificateHeader(IReadOnlyList<KeyValuePair<CBORValue, CBORValue>> map)
-        => TryGetIntKey(map, HeaderLabelX5Chain, out _) || TryGetIntKey(map, HeaderLabelX5T, out _);
-
     // Co-signing checks the header binding without authenticating earlier signers.
     private static void CheckExistingCertificateHeaders(CBORValue entry)
     {
@@ -1646,12 +1657,13 @@ public static class DCCMcborSignature
             throw new FormatException("Expected a protected COSE signer map.");
         var headers = decoded.AsMap();
         var extra   = parts[1].AsMap();
-        if (!HasCertificateHeader(headers) && !HasCertificateHeader(extra))
+        if (!DCCMcborCertificateHeaders.ArePresent(headers) && !DCCMcborCertificateHeaders.ArePresent(extra))
             return;
         if (!TryGetIntKey(headers, HeaderLabelAlg, out var alg) || !TryResolveCoseAlgorithm(alg, out var resolved))
             throw new FormatException("Missing or unsupported COSE certificate algorithm.");
-        if (!TryReadCertificate(headers, extra, resolved.Primitive == CosePrimitiveKind.HashMlDsa,
-                                out var certificate, out var error))
+        if (!DCCMcborCertificateHeaders.TryRead(headers, extra, DCCCertificatePolicy.RequireBindingWhenPresent,
+                                                resolved.Primitive == CosePrimitiveKind.HashMlDsa,
+                                                out var certificate, out _, out var error))
             throw new FormatException(error);
         using (certificate)
         {
@@ -1660,89 +1672,6 @@ public static class DCCMcborSignature
                  !certificate.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(spki.AsBytes())))
                 throw new FormatException("The x5chain leaf does not match the embedded spki.");
         }
-    }
-
-    // RFC 9360: only a protected chain or a protected thumbprint binds the leaf.
-    // The certificate is key material. Trust still requires an independent key.
-    private static Boolean TryReadCertificate(IReadOnlyList<KeyValuePair<CBORValue, CBORValue>> headers,
-                                              IReadOnlyList<KeyValuePair<CBORValue, CBORValue>> extra,
-                                              Boolean hashMlDsa, out X509Certificate2? cert, out String? error)
-    {
-        cert  = null;
-        error = null;
-
-        var bound = TryGetIntKey(headers, HeaderLabelX5Chain, out var chain);
-        var hint  = TryGetIntKey(extra, HeaderLabelX5Chain, out var unprotected);
-        var hash  = TryGetIntKey(headers, HeaderLabelX5T, out var thumbprint);
-        if (TryGetIntKey(extra, HeaderLabelX5T, out _) || (bound && hint))
-        {
-            error = "Unprotected x5t or duplicate x5chain in COSE signer headers.";
-            return false;
-        }
-        if (!bound && !hint && !hash)
-            return true;
-        if (hashMlDsa)
-        {
-            error = "HashML-DSA is excluded from X.509 / PKIX x5chain per RFC 9881 §8.3.";
-            return false;
-        }
-        if (!bound && (!hint || !hash))
-        {
-            error = "COSE requires a protected x5chain or a protected x5t with an inline x5chain.";
-            return false;
-        }
-        var value = bound ? chain : unprotected;
-        IReadOnlyList<CBORValue> entries = value.Kind == CBORValueKind.Array ? value.AsArray() : [value];
-        if (entries.Count == 0 || entries.Any(e => e.Kind != CBORValueKind.ByteString))
-        {
-            error = "COSE 'x5chain' (label 33) must be a DER byte string or non-empty array of DER byte strings.";
-            return false;
-        }
-
-        var leafDer = entries[0].AsBytes();
-        if (hash && !MatchesThumbprint(thumbprint, leafDer))
-        {
-            error = "Protected COSE x5t must match the leaf DER using SHA-256, SHA-384 or SHA-512.";
-            return false;
-        }
-        try
-        {
-            for (var i = 1; i < entries.Count; i++)
-            {
-                using var issuer = LoadDer(entries[i].AsBytes());
-            }
-            cert = LoadDer(leafDer);
-            return true;
-        }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
-        {
-            error = $"Invalid X.509 certificate in COSE 'x5chain': {ex.Message}";
-            return false;
-        }
-    }
-
-    private static X509Certificate2 LoadDer(Byte[] der)
-    {
-        var cert = X509CertificateLoader.LoadCertificate(der);
-        if (cert.RawDataMemory.Span.SequenceEqual(der))
-            return cert;
-        cert.Dispose();
-        throw new CryptographicException("Expected exactly one DER certificate.");
-    }
-
-    private static Boolean MatchesThumbprint(CBORValue value, Byte[] leaf)
-    {
-        if (value.Kind != CBORValueKind.Array || value.AsArray() is not { Count: 2 } pair ||
-            !pair[0].TryGetInt64(out var algorithm) || pair[1].Kind != CBORValueKind.ByteString)
-            return false;
-        var digest = pair[1].AsBytes();
-        return algorithm switch
-        {
-            -16 => CryptographicOperations.FixedTimeEquals(digest, SHA256.HashData(leaf)),
-            -43 => CryptographicOperations.FixedTimeEquals(digest, SHA384.HashData(leaf)),
-            -44 => CryptographicOperations.FixedTimeEquals(digest, SHA512.HashData(leaf)),
-            _   => false
-        };
     }
 
     private static String ExtractUriFragment(String uri)

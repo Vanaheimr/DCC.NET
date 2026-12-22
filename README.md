@@ -621,28 +621,45 @@ cover comparisons with DCC.TS before and after binary transport.
 
 #### COSE certificate binding
 
-A credential with a certificate signs the leaf in protected signer header
-`33` (`x5chain`). To include issuers, pass them in order starting with
-the issuer of the leaf. The caller retains ownership of the certificates.
+A credential with a certificate binds it to the signature as described in
+[RFC 9360 §2](https://www.rfc-editor.org/rfc/rfc9360.html#section-2), using the format
+[shared with DCC.TS 0.5.0](https://github.com/Vanaheimr/DCC.TS/blob/master/docs/cose.md#x509-signer-binding).
+Set `DCCSigningCredential.CertificateBinding` to choose the form:
+
+| `DCCCertificateBinding` | Protected signer header | Unprotected signer header |
+| --- | --- | --- |
+| `X5Chain` (default) | `x5chain` (33), the leaf (or ordered chain) | `spki` (optional) |
+| `X5T` | `x5t` (34), SHA-256 thumbprint of the leaf | `x5chain` (33) and `spki` (optional) |
+
+Signing fails if the leaf certificate does not match the signing key. To include
+issuers, pass them in order starting with the issuer of the leaf via
+`SignWithCertificateChain` (the caller retains ownership of all certificates).
 
 ```csharp
 using var signer = DCCSigningCredential.FromECDsa(labKey, leafCertificate);
 var signed = DCCMcborSignature.SignWithCertificateChain(
     dcc, signer, [issuerCertificate], includeSpki: false);
-var result = DCCMcborSignature.Verify(signed, trustedCertificate: trustedLabCertificate);
+var result = DCCMcborSignature.Verify(signed, [trustedLabKey], DCCCertificatePolicy.RequireBoundCertificate);
+// result.Signatures[0].CertificateBinding == DCCCertificateBinding.X5Chain
 ```
 
-Verification also accepts a protected `x5t` (label 34) with an inline
-chain, as produced by DCC.TS 0.5.0. SHA-256, SHA-384 and SHA-512 bind the
-exact leaf DER. Only protected `x5chain` covers the full ordered chain.
-See [RFC 9360 §2](https://www.rfc-editor.org/rfc/rfc9360.html#section-2).
+Verification accepts both protected `x5chain` and protected `x5t` (SHA-256,
+SHA-384 or SHA-512 over the exact leaf DER) with an inline `x5chain`, reports
+the form in `Signatures[i].CertificateBinding`, and accepts signatures without
+a certificate by default (`DCCCertificatePolicy.RequireBindingWhenPresent`).
+Pass a `DCCCertificatePolicy` to tighten or relax this:
 
-**Migration.** Earlier builds emitted an unprotected chain without a signed
-thumbprint. Verification and co-signing now reject that representation.
-Re-sign the source with the original signer to bind the certificate.
-Messages without certificates retain their encoding. Supplying a trusted
-certificate uses its public key. The verifier performs no certificate path,
-validity-period or revocation checks.
+- `RequireBoundCertificate` requires a bound certificate on every signature.
+- `AllowUnboundCertificate` also accepts legacy documents from earlier builds
+  that carry an unsigned `x5chain` without a signed thumbprint, as a public key
+  hint only. Because anyone can replace such a certificate with another one for
+  the same key, its subject is not reported in `SignerSubjects`, and
+  `AppendSignature` rejects it. Re-sign the source with the original signer to
+  establish a binding.
+
+Messages without certificates retain their encoding. Only a trusted key
+authenticates the signer; certification path, validity-period and revocation
+checks remain the caller's responsibility.
 
 ```csharp
 using System.Security.Cryptography;
