@@ -531,6 +531,39 @@ var dualCheck = DCCXmlSignature.Verify(
 // dualCheck.SignatureCount == 2 && dualCheck.AllValid == true && dualCheck.IsHybridProtected == true
 ```
 
+### Independent document verification results
+
+Both signature verifiers return a `DCCVerificationResult` with the same
+status fields. Supply keys from an independent source. This example uses
+an application-provisioned `ECDsa` public key and the original signed input.
+
+```csharp
+using var key = DCCVerificationKey.FromECDsa(labPublicKey);
+var xmlResult = DCCXmlSignature.Verify(xml, trustedKeys: [key],
+    validateSchema: true, validateSchematron: true);
+var coseResult = DCCMcborSignature.Verify(bytes, trustedKeys: [key],
+    validateSchema: true, validateSchematron: true);
+if (xmlResult.Accepted) { /* Apply the instrument decision rule separately. */ }
+```
+
+| Evidence | Meaning |
+| --- | --- |
+| `Integrity` | `Valid` requires every signature. `Invalid` records a failure, `Unsigned` a recognized unsigned document and `NotChecked` an incomplete check. |
+| `KeyTrust`, `Authenticated` | `Trusted` requires all signatures to verify using supplied trusted keys. Embedded verification yields `Untrusted` on success. Otherwise trust is `NotEstablished`. Each successful trusted signer has a zero-based `TrustedKeyIndex`. |
+| `PolicyStatus` | Evaluated after successful integrity verification. A rejected hybrid policy leaves authentication evidence intact. |
+| `Schema`, `Schematron` | Offline XSD and Vanaheimr profile checks. Inspect `Validation` and `Profile` for diagnostics. Schematron implies XSD and runs only after it succeeds. |
+| `DomainValidity` | `Valid` requires both checks. Either failure produces `Invalid`. Incomplete validation remains `NotChecked`. |
+| `AllValid` | Compatibility verdict for signatures, policy and the checks requested. Can succeed with an embedded key or with validation disabled. |
+| `Accepted` | Strict document verdict requiring `AllValid`, `Authenticated`, a satisfied policy and valid domain checks. |
+
+The default XML overload requests XSD. The default COSE overload skips
+XSD. Both require an explicit request for Schematron. Pass a null key
+collection for embedded verification. An explicitly empty collection
+disables fallback for XML and COSE. This changes previous XML behavior.
+Certificate subjects alone establish no trust. This API performs no PKI
+path or revocation checks. For COSE the profile applies to the decoded DCC.
+Any nested XML signatures require independent verification.
+
 ### 4. Lossless `mCBOR-DCC (v1)`, `COSE_Sign` (CBOR Tag `98`) Multi-Signatures & XMLDSig Bridge
 
 `ToCanonicalXmlString()` writes compact empty tags, places namespace
@@ -539,6 +572,31 @@ as character references. These bytes can differ from earlier releases.
 Use original signed bytes for verification. The
 [shared wire fixtures](https://github.com/Vanaheimr/DCCConformanceTests/tree/master/vectors/golden)
 cover comparisons with DCC.TS before and after binary transport.
+
+#### COSE certificate binding
+
+A credential with a certificate signs the leaf in protected signer header
+`33` (`x5chain`). To include issuers, pass them in order starting with
+the issuer of the leaf. The caller retains ownership of the certificates.
+
+```csharp
+using var signer = DCCSigningCredential.FromECDsa(labKey, leafCertificate);
+var signed = DCCMcborSignature.SignWithCertificateChain(
+    dcc, signer, [issuerCertificate], includeSpki: false);
+var result = DCCMcborSignature.Verify(signed, trustedCertificate: trustedLabCertificate);
+```
+
+Verification also accepts a protected `x5t` (label 34) with an inline
+chain, as produced by DCC.TS 0.5.0. SHA-256, SHA-384 and SHA-512 bind the
+exact leaf DER. Only protected `x5chain` covers the full ordered chain.
+See [RFC 9360 §2](https://www.rfc-editor.org/rfc/rfc9360.html#section-2).
+
+**Migration.** Earlier builds emitted an unprotected chain without a signed
+thumbprint. Verification and co-signing now reject that representation.
+Re-sign the source with the original signer to bind the certificate.
+Messages without certificates retain their encoding. Supplying a trusted
+certificate uses its public key. The verifier performs no certificate path,
+validity-period or revocation checks.
 
 ```csharp
 using System.Security.Cryptography;

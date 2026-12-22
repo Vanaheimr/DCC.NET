@@ -769,6 +769,87 @@ public sealed class DCCMcborTests
     #region 6. Native COSE_Sign (Tag 98) mCBOR Multi-Signatures: Classical, EdDSA, PQC, Hybrid, Composite & Adversarial
 
     [Test]
+    public void McborSignature_BindsCertificateBeforeSigningAndChecksCoSignerHeaders()
+    {
+        var dcc = LoadMinimalWithMeasuredVoltage();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var now = DateTimeOffset.UtcNow;
+        using var leaf = new CertificateRequest("CN=Lab", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(now.AddMinutes(-1), now.AddDays(1));
+        using var wrong = DCCSigningCredential.FromECDsa(other, leaf);
+        Assert.Throws<ArgumentException>(() => DCCMcborSignature.Sign(dcc, wrong));
+
+        using var signer = DCCSigningCredential.FromECDsa(key, leaf);
+        var signed = DCCMcborSignature.Sign(dcc, signer);
+        var message = CBORValue.Parse(signed, CBORReaderOptions.Canonical).UntaggedValue.AsArray();
+        var entry = message[3].AsArray().Single().AsArray();
+        var headers = CBORValue.Parse(entry[0].AsBytes(), CBORReaderOptions.Canonical).AsMap();
+        Assert.That(headers.Single(h => h.Key.TryGetInt64(out var n) && n == 33).Value.AsBytes(), Is.EqualTo(leaf.RawData));
+        Assert.That(entry[1].AsMap().Any(h => h.Key.TryGetInt64(out var n) && n == 33), Is.False);
+        Assert.That(DCCMcborSignature.Verify(signed).KeyTrust, Is.EqualTo(DCCKeyTrust.Untrusted));
+        var pair = DCCMcborSignature.AppendSignature(signed, signer);
+        Assert.That(DCCMcborSignature.Verify(pair, key).Authenticated, Is.True);
+
+        // The extra header contains the original leaf, so a key-only check would succeed.
+        var duplicate = CBORValue.FromMap([new(CBORValue.FromInt64(33), CBORValue.FromBytes(leaf.RawData))]);
+        var slot = CBORValue.FromArray([entry[0], duplicate, entry[2]]);
+        var ambiguous = CBORValue.Tagged(CBORTag.COSESign, CBORValue.FromArray([
+            message[0], message[1], message[2], CBORValue.FromArray([slot])
+        ])).ToByteArray(CBORWriterOptions.Canonical);
+        Assert.That(DCCMcborSignature.Verify(ambiguous, key).AllValid, Is.False);
+        Assert.Throws<FormatException>(() => DCCMcborSignature.AppendSignature(ambiguous, signer));
+    }
+
+    [TestCase(-16)]
+    [TestCase(-43)]
+    [TestCase(-44)]
+    public void McborSignature_VerifiesThumbprintOverExactLeafDer(Int32 algorithm)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var now = DateTimeOffset.UtcNow;
+        using var leaf = new CertificateRequest("CN=Lab", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(now.AddMinutes(-1), now.AddDays(1));
+        using var replacement = new CertificateRequest("CN=Other", key, HashAlgorithmName.SHA256)
+            .CreateSelfSigned(now.AddMinutes(-1), now.AddDays(1));
+        var hash = algorithm switch
+        {
+            -16 => SHA256.HashData(leaf.RawData),
+            -43 => SHA384.HashData(leaf.RawData),
+            _   => SHA512.HashData(leaf.RawData)
+        };
+        var payload = CBORValue.FromBytes(LoadMinimalWithMeasuredVoltage().ToMcborBytes());
+        var body = CBORValue.FromBytes(CBORValue.FromMap([
+            new(CBORValue.FromInt64(3), CBORValue.FromText(DCCMcborSignature.ContentType))
+        ]).ToByteArray(CBORWriterOptions.Canonical));
+
+        Byte[] Sign(X509Certificate2 presented, Boolean bind)
+        {
+            var headers = new List<KeyValuePair<CBORValue, CBORValue>>
+            {
+                new(CBORValue.FromInt64(1), CBORValue.FromInt64(-7))
+            };
+            if (bind)
+                headers.Add(new(CBORValue.FromInt64(34),
+                    CBORValue.FromArray([CBORValue.FromInt64(algorithm), CBORValue.FromBytes(hash)])));
+            var protectedBytes = CBORValue.FromBytes(CBORValue.FromMap(headers).ToByteArray(CBORWriterOptions.Canonical));
+            var input = CBORValue.FromArray([
+                CBORValue.FromText("Signature"), body, protectedBytes, CBORValue.FromBytes([]), payload
+            ]).ToByteArray(CBORWriterOptions.Canonical);
+            var signature = key.SignData(input, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            var chain = CBORValue.FromMap([new(CBORValue.FromInt64(33), CBORValue.FromBytes(presented.RawData))]);
+            var slot = CBORValue.FromArray([protectedBytes, chain, CBORValue.FromBytes(signature)]);
+            return CBORValue.Tagged(CBORTag.COSESign, CBORValue.FromArray([
+                body, CBORValue.FromMap([]), payload, CBORValue.FromArray([slot])
+            ])).ToByteArray(CBORWriterOptions.Canonical);
+        }
+
+        Assert.That(DCCMcborSignature.Verify(Sign(leaf, true), key).Authenticated, Is.True);
+        Assert.That(DCCMcborSignature.Verify(Sign(replacement, true), key).AllValid, Is.False);
+        Assert.That(DCCMcborSignature.Verify(Sign(leaf, false), key).AllValid, Is.False);
+    }
+
+    [Test]
     public void McborSignature_ClassicalEcdsa_RsaPkcs1AndPss_Ed25519AndEd448_AndX509Chain_SignAndVerify()
     {
         var cert = LoadMinimalWithMeasuredVoltage();

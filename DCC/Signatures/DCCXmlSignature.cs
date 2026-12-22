@@ -57,13 +57,23 @@ public sealed record DCCSingleSignatureInfo(
     DCCSignatureFamily Family,
     Boolean            IsValid,
     String?            SignerSubject,
-    String?            Error);
+    String?            Error)
+{
+    /// <summary>Cryptographic result for this signer, including unavailable keys.</summary>
+    public DCCCheckStatus Integrity => IsValid ? DCCCheckStatus.Valid :
+                                       Unavailable ? DCCCheckStatus.NotChecked : DCCCheckStatus.Invalid;
+
+    internal Boolean Unavailable { get; init; }
+
+    /// <summary>Zero-based index into the caller's trusted keys on success. Embedded keys have no index.</summary>
+    public Int32? TrustedKeyIndex { get; internal init; }
+}
 
 /// <summary>
 /// Represents the outcome of verifying one or more W3C XML Digital Signatures (<c>&lt;ds:Signature&gt;</c>)
 /// on a PTB Digital Calibration Certificate across Classical (RSA/ECDSA/EdDSA), PQC (ML-DSA/SLH-DSA), and Hybrid algorithms.
 /// </summary>
-public sealed record DCCSignatureVerificationResult
+public sealed record DCCSignatureVerificationResult : DCCVerificationResult
 {
     /// <summary>Gets a value indicating whether at least one <c>&lt;ds:Signature&gt;</c> element was present.</summary>
     public Boolean IsSigned
@@ -73,7 +83,7 @@ public sealed record DCCSignatureVerificationResult
     /// Gets a value indicating whether at least one signature was present, every signature verified cleanly,
     /// and the requested <see cref="DCCSignaturePolicy"/> (plus optional XSD schema check) succeeded.
     /// </summary>
-    public Boolean AllValid
+    public override Boolean AllValid
         => SignatureCount > 0 && Errors.Count == 0;
 
     /// <summary>Gets a value indicating whether at least one valid pure PQC or Composite-Hybrid signature was verified.</summary>
@@ -879,12 +889,21 @@ public static class DCCXmlSignature
                                                         IEnumerable<DCCVerificationKey>? trustedKeys,
                                                         Boolean                          validateSchema = true,
                                                         DCCSignaturePolicy               policy         = DCCSignaturePolicy.RequireAllPresentValid)
+        => Verify(signedXmlText, trustedKeys, validateSchema, false, policy);
+
+    /// <summary>Verify XMLDSig and optionally run the full profile. Schematron implies XSD.
+    /// Only a null key list permits embedded-key verification.</summary>
+    public static DCCSignatureVerificationResult Verify(String                           signedXmlText,
+                                                        IEnumerable<DCCVerificationKey>? trustedKeys,
+                                                        Boolean                          validateSchema,
+                                                        Boolean                          validateSchematron,
+                                                        DCCSignaturePolicy               policy = DCCSignaturePolicy.RequireAllPresentValid)
         => VerifyCore(signedXmlText, trustedKeys, validateSchema, policy,
                       new(CompositeMLDsa.ImportSubjectPublicKeyInfo,
                           SlhDsa.ImportSubjectPublicKeyInfo,
                           DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo,
                           DCCHashMLDsaKey.ImportSubjectPublicKeyInfo,
-                          EdDsaImporter));
+                          EdDsaImporter), validateSchematron);
 
     // DCC.Portable registers this importer on first use, just as for mCBOR-DCC.
     internal static Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>? EdDsaImporter { get; set; }
@@ -900,7 +919,8 @@ public static class DCCXmlSignature
                                                               IEnumerable<DCCVerificationKey>? trustedKeys,
                                                               Boolean                          validateSchema,
                                                               DCCSignaturePolicy               policy,
-                                                              EmbeddedKeyImporters importers)
+                                                              EmbeddedKeyImporters             importers,
+                                                              Boolean                          validateSchematron = false)
     {
         ArgumentNullException.ThrowIfNull(signedXmlText);
 
@@ -919,12 +939,11 @@ public static class DCCXmlSignature
             return new DCCSignatureVerificationResult([], [], [$"Invalid XML: {ex.Message}"]);
         }
 
-        if (validateSchema)
+        DCCValidationResult? validation = null;
+        if (validateSchema || validateSchematron)
         {
-            using var ms    = new MemoryStream(Encoding.UTF8.GetBytes(signedXmlText));
-            var schemaCheck = DCCSchema.Validate(ms);
-            if (!schemaCheck.IsValid)
-                errors.AddRange(schemaCheck.Errors);
+            using var ms = new MemoryStream(Encoding.UTF8.GetBytes(signedXmlText));
+            validation = DCCSchema.Validate(ms);
         }
 
         if (xmlDoc.DocumentElement is null)
@@ -932,10 +951,7 @@ public static class DCCXmlSignature
 
         var nsMgr = CreateNamespaceManager(xmlDoc);
         var sigNodes = xmlDoc.DocumentElement.SelectNodes("ds:Signature", nsMgr);
-        if (sigNodes is null || sigNodes.Count == 0)
-            return new DCCSignatureVerificationResult([], [], errors);
-
-        for (var i = 0; i < sigNodes.Count; i++)
+        for (var i = 0; sigNodes is not null && i < sigNodes.Count; i++)
         {
             if (sigNodes[i] is not XmlElement sigEl)
                 continue;
@@ -950,24 +966,10 @@ public static class DCCXmlSignature
                 errors.Add(info.Error);
         }
 
-        // Enforce quantum/hybrid policy after individual signature verification
-        if (errors.Count == 0)
-        {
-            var hasValidClassical = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.Classical);
-            var hasValidPqc       = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.PostQuantum);
-            var hasValidComposite = sigInfos.Any(s => s.IsValid && s.Family == DCCSignatureFamily.HybridComposite);
-
-            if (policy == DCCSignaturePolicy.RequirePostQuantum && !hasValidPqc && !hasValidComposite)
-            {
-                errors.Add("Signature policy RequirePostQuantum failed: no valid Post-Quantum (ML-DSA/SLH-DSA) or Composite-Hybrid signature is present.");
-            }
-            else if (policy == DCCSignaturePolicy.RequireHybrid && !hasValidComposite && !(hasValidClassical && hasValidPqc))
-            {
-                errors.Add("Signature policy RequireHybrid failed: neither an atomic Composite-Hybrid signature nor a valid Classical + Post-Quantum dual signature pair is present.");
-            }
-        }
-
-        return new DCCSignatureVerificationResult(sigInfos, subjects, errors);
+        var checks = DCCChecks.Evaluate(sigInfos.Select(s => (s.Integrity, s.Family)),
+                                        trustedList is not null, policy, errors, validation,
+                                        validateSchematron ? () => DCCSchematron.Validate(signedXmlText) : null);
+        return new DCCSignatureVerificationResult(sigInfos, subjects, errors) { Checks = checks };
     }
 
     #endregion
@@ -1108,28 +1110,41 @@ public static class DCCXmlSignature
             var canonicalSignedInfo = CanonicalizeElement(signedInfoEl, c14nMethod);
 
             Boolean sigOk;
+            Int32? trustedKeyIndex = null;
             try
             {
-                if (trustedKeys is { Length: > 0 })
+                if (trustedKeys is not null)
                 {
-                    sigOk = trustedKeys.Any(tk => VerifyRawSignatureWithKey(tk, sigAlgUri, canonicalSignedInfo, signatureBytes));
+                    var attempted = false;
+                    for (var i = 0; i < trustedKeys.Length; i++)
+                    {
+                        var valid = VerifyRawSignatureWithKey(trustedKeys[i], sigAlgUri, canonicalSignedInfo, signatureBytes);
+                        attempted |= valid.HasValue;
+                        if (valid != true) continue;
+                        trustedKeyIndex = i;
+                        break;
+                    }
+                    if (!attempted)
+                        return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
+                            $"Signature #{sigIndex + 1}: no compatible trusted key.") { Unavailable = true };
+                    sigOk = trustedKeyIndex.HasValue;
                 }
                 else if (embeddedCert is not null)
                 {
                     using var certVk = DCCVerificationKey.FromCertificate(embeddedCert);
-                    sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
+                    sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes) == true;
                 }
                 else if (TryExtractEmbeddedRawPublicKey(sigEl, sigAlgUri, nsMgr, importers, out var embeddedVk))
                 {
                     using (embeddedVk)
                     {
-                        sigOk = VerifyRawSignatureWithKey(embeddedVk, sigAlgUri, canonicalSignedInfo, signatureBytes);
+                        sigOk = VerifyRawSignatureWithKey(embeddedVk, sigAlgUri, canonicalSignedInfo, signatureBytes) == true;
                     }
                 }
                 else
                 {
                     return new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
-                        $"Signature #{sigIndex + 1}: no trusted verification key was supplied and no usable public key was found in <ds:KeyInfo>.");
+                        $"Signature #{sigIndex + 1}: no trusted verification key was supplied and no usable public key was found in <ds:KeyInfo>.") { Unavailable = true };
                 }
             }
             catch (CryptographicException ex)
@@ -1139,7 +1154,7 @@ public static class DCCXmlSignature
             }
 
             return sigOk
-                ? new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, true, signerSubject, null)
+                ? new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, true, signerSubject, null) { TrustedKeyIndex = trustedKeyIndex }
                 : new DCCSingleSignatureInfo(sigIndex, sigId, sigAlgUri, family, false, signerSubject,
                     $"Signature #{sigIndex + 1}: cryptographic signature verification failed.");
         }
@@ -1415,7 +1430,7 @@ public static class DCCXmlSignature
         throw new InvalidOperationException("No private key present in DCCSigningCredential.");
     }
 
-    private static Boolean VerifyRawSignatureWithKey(DCCVerificationKey key,
+    private static Boolean? VerifyRawSignatureWithKey(DCCVerificationKey key,
                                                      String             sigAlgUri,
                                                      Byte[]             canonicalSignedInfo,
                                                      Byte[]             signatureBytes)
@@ -1423,45 +1438,45 @@ public static class DCCXmlSignature
         if (key.RsaKey is { } rsa)
         {
             var method = DCCSignatureAlgorithms.RsaMappings.FirstOrDefault(m => m.Uri == sigAlgUri);
-            return method.Uri is not null && rsa.VerifyData(canonicalSignedInfo, signatureBytes, method.Hash, method.Padding);
+            return method.Uri is null ? null : rsa.VerifyData(canonicalSignedInfo, signatureBytes, method.Hash, method.Padding);
         }
 
         if (key.EdDsaKey is { } ed)
-            return DCCSignatureAlgorithms.GetUri(ed.Algorithm) == sigAlgUri &&
+            return DCCSignatureAlgorithms.GetUri(ed.Algorithm) != sigAlgUri ? null :
                    ed.VerifyData(canonicalSignedInfo, signatureBytes);
 
         if (sigAlgUri is DCCSignatureAlgorithms.EcdsaSha256 or DCCSignatureAlgorithms.EcdsaSha384 or DCCSignatureAlgorithms.EcdsaSha512)
         {
-            if (key.EcdsaKey is null) return false;
+            if (key.EcdsaKey is null) return null;
             return key.EcdsaKey.VerifyData(canonicalSignedInfo, signatureBytes, GetEcdsaHashAlgorithm(sigAlgUri), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         if (sigAlgUri is DCCSignatureAlgorithms.MLDsa44 or DCCSignatureAlgorithms.MLDsa65 or DCCSignatureAlgorithms.MLDsa87)
         {
             if (key.MLDsaKey is null || DCCSignatureAlgorithms.GetUri(key.MLDsaKey.Algorithm) != sigAlgUri)
-                return false;
+                return null;
             return key.MLDsaKey.VerifyData(canonicalSignedInfo, signatureBytes);
         }
 
         if (DCCHashMLDsaKey.IsSignatureUri(sigAlgUri) || DCCHashSlhDsaKey.IsSignatureUri(sigAlgUri))
-            return key.PreHashKey is { } preHash && preHash.SignatureUri == sigAlgUri &&
+            return key.PreHashKey is not { } preHash || preHash.SignatureUri != sigAlgUri ? null :
                    preHash.VerifyData(canonicalSignedInfo, signatureBytes);
 
         if (DCCSignatureAlgorithms.SlhDsaMappings.Any(m => m.Uri == sigAlgUri))
         {
             if (key.SlhDsaKey is null || DCCSignatureAlgorithms.GetUri(key.SlhDsaKey.Algorithm) != sigAlgUri)
-                return false;
+                return null;
             return key.SlhDsaKey.VerifyData(canonicalSignedInfo, signatureBytes);
         }
 
         if (DCCSignatureAlgorithms.CompositeMappings.Any(m => m.Uri == sigAlgUri))
         {
             if (key.CompositeKey is null || DCCSignatureAlgorithms.GetUri(key.CompositeKey.Algorithm) != sigAlgUri)
-                return false;
+                return null;
             return key.CompositeKey.VerifyData(canonicalSignedInfo, signatureBytes);
         }
 
-        return false;
+        return null;
     }
 
     private static X509Certificate2? TryExtractEmbeddedCertificate(XmlElement sigEl, XmlNamespaceManager nsMgr)
