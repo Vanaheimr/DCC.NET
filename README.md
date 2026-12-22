@@ -533,6 +533,13 @@ var dualCheck = DCCXmlSignature.Verify(
 
 ### 4. Lossless `mCBOR-DCC (v1)`, `COSE_Sign` (CBOR Tag `98`) Multi-Signatures & XMLDSig Bridge
 
+`ToCanonicalXmlString()` writes compact empty tags, places namespace
+declarations before ordinary attributes and preserves carriage returns
+as character references. These bytes can differ from earlier releases.
+Use original signed bytes for verification. The
+[shared wire fixtures](https://github.com/Vanaheimr/DCCConformanceTests/tree/master/vectors/golden)
+cover comparisons with DCC.TS before and after binary transport.
+
 ```csharp
 using System.Security.Cryptography;
 using org.GraphDefined.Vanaheimr.DCC;

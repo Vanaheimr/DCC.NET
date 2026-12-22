@@ -77,6 +77,29 @@ public sealed class DCCMcborTests
     }
 
     [Test]
+    public void CanonicalBodyPreservesForeignNamespacesAndCompactReferences()
+    {
+        var xml = File.ReadAllText(GetAssetPath("eichrecht_dc_hpc_charger_v3.4.0.xml"), Encoding.UTF8);
+        var cert = DigitalCalibrationCertificate.Parse(xml);
+        var canonical = cert.ToCanonicalXmlString();
+        Assert.That(canonical, Does.Contain("refId=\"qty_u_ref_curve\"/>"));
+        Assert.That(canonical, Does.Contain("<evse:ocmfPublicKeyIdentity xmlns:evse="));
+        Assert.That(DigitalCalibrationCertificate.FromMcborBytes(cert.ToMcborBytes()).ToCanonicalXmlString(),
+                    Is.EqualTo(canonical));
+    }
+
+    [Test]
+    public void CanonicalEmptyElementsPreserveLiteralTextAndLineEndings()
+    {
+        var source = File.ReadAllText(GetAssetPath("eichrecht_dc_hpc_charger_v3.4.0.xml"), Encoding.UTF8);
+        var xml = source.Replace("DCBM-2026-77801", "A /&gt;B&#xD;&#xA;C", StringComparison.Ordinal);
+        var canonical = DigitalCalibrationCertificate.Parse(xml).ToCanonicalXmlString();
+        Assert.That(canonical, Does.Contain("refId=\"qty_u_ref_curve\"/>"));
+        Assert.That(canonical, Does.Contain("A /&gt;B&#xD;\nC"));
+        Assert.That(DigitalCalibrationCertificate.Parse(canonical).ToCanonicalXmlString(), Is.EqualTo(canonical));
+    }
+
+    [Test]
     public void ToCanonicalXmlString_EnforcesCompactUtf8Header_AndOptionalSchemaLocationPreservation()
     {
         var minimalText = File.ReadAllText(GetAssetPath("minimal_v3.4.0.xml"), Encoding.UTF8);

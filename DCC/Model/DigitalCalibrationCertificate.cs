@@ -174,7 +174,7 @@ public sealed partial record DigitalCalibrationCertificate
         if (Document is not null)
             root.Add(Document.ToXml(dcc + "document"));
 
-        var bodyXml = root.ToString(SaveOptions.DisableFormatting);
+        var bodyXml = CanonicalBody(root);
         var rawSigs = includeSignatures ? GetRawXmlSignatures() : [];
         if (rawSigs.Count == 0)
             return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + bodyXml;
@@ -189,6 +189,36 @@ public sealed partial record DigitalCalibrationCertificate
         sb.Append(closingTag);
         return sb.ToString();
     }
+
+    private static String CanonicalBody(XElement root)
+    {
+        // Hoisted foreign prefixes can follow ordinary attributes in the XML model,
+        // whereas the mCBOR model keeps namespace declarations in a separate list.
+        foreach (var element in root.Descendants())
+        {
+            if (element.HasAttributes && element.Attributes().Any(a => a.IsNamespaceDeclaration))
+                element.ReplaceAttributes(element.Attributes().OrderByDescending(a => a.IsNamespaceDeclaration).ToArray());
+        }
+
+        var buffer = new StringBuilder();
+        using (var writer = XmlWriter.Create(buffer, new XmlWriterSettings {
+            OmitXmlDeclaration = true,
+            NewLineHandling    = NewLineHandling.Entitize,
+            NamespaceHandling  = NamespaceHandling.OmitDuplicates
+        }))
+            root.WriteTo(writer);
+
+        // XmlWriter escapes '>' in text and attributes. Preserve literal markup in
+        // comments, CDATA and processing instructions. Raw signatures are spliced later.
+        var xml = buffer.ToString();
+        if (!xml.Contains(" />", StringComparison.Ordinal))
+            return xml;
+        return CompactEmptyElements().Replace(xml, m => m.Value == " />" ? "/>" : m.Value);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>| />",
+        System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.NonBacktracking)]
+    private static partial System.Text.RegularExpressions.Regex CompactEmptyElements();
 
     /// <summary>
     /// Serializes this certificate into a UTF-8 XML string.
