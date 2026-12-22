@@ -356,36 +356,24 @@ public static partial class DCCSchematron
         if (values.Any(v => NegativePattern().IsMatch(Normalize(v)))) report("REL-SIGN");
     }
 
-    // Keep arbitrarily long xs:decimal inputs exact, including products outside the Decimal range.
-    private static (BigInteger N, Int32 Scale)? DecimalParts(XElement? el)
-    {
-        if (el is null)
-            return null;
-        var value = Normalize(el.Value);
-        if (!DSIExactDecimal.DecimalPattern().IsMatch(value))
-            return null;
-        var dot = value.IndexOf('.');
-        return (BigInteger.Parse(value.Replace(".", "", StringComparison.Ordinal), CultureInfo.InvariantCulture),
-                dot < 0 ? 0 : value.Length - dot - 1);
-    }
-
+    // Compare the signed relative uncertainty against the magnitude of the reading.
+    // Keep the exponent separate so scientific notation never needs a large power of ten.
     private static Boolean RatioMismatch(XElement single, XElement? real, XElement? absolute)
     {
-        var factor = single.Element(S + "unit")?.Value switch
+        var shift = single.Element(S + "unit")?.Value switch
         {
-            @"\one"     => 1,
-            @"\percent" => 100,
-            @"\ppm"     => 1000000,
-            _           => 0
+            @"\one"     =>  0,
+            @"\percent" => -2,
+            @"\ppm"     => -6,
+            _           => (Int32?) null
         };
-        if (factor == 0 || DecimalParts(real?.Element(S + "value")) is not { } x ||
-            DecimalParts(single.Element(S + "value")) is not { } r || DecimalParts(absolute) is not { } a)
+        if (shift is null ||
+            DSIExactDecimal.Parse(Normalize(real?.Element(S + "value")?.Value ?? "")) is not { } x ||
+            DSIExactDecimal.Parse(Normalize(single.Element(S + "value")?.Value ?? ""), shift.Value) is not { } r ||
+            DSIExactDecimal.Parse(Normalize(absolute?.Value ?? "")) is not { } a)
             return false;
 
-        var left = r.N * BigInteger.Abs(x.N);
-        var right = a.N * factor;
-        var delta = x.Scale + r.Scale - a.Scale;
-        return x.N.IsZero || (delta > 0 ? left != right * BigInteger.Pow(10, delta) : left * BigInteger.Pow(10, -delta) != right);
+        return x.N.IsZero || r.Times(x with { N = BigInteger.Abs(x.N) }).Order(a) != 0;
     }
 
     // A Gregorian ordinal avoids local time zone conversion and supports years outside DateTime's range.

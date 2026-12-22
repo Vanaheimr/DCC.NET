@@ -71,6 +71,13 @@ public sealed class DCCSchematronTests
         var rounded = DCCSchematron.Validate(Document(ratio[..^1]));
         Assert.That(rounded.Findings.Single().Id, Is.EqualTo("REL-RATIO"));
         Assert.That(rounded.IsValid, Is.True);
+
+        var scientific = Document("5e-1").Replace(@"\one", @"\percent", StringComparison.Ordinal)
+                                         .Replace(">-1<", ">-4E-500<", StringComparison.Ordinal)
+                                         .Replace(ratio, "2e-502", StringComparison.Ordinal);
+        Assert.That(DCCSchematron.Validate(scientific).Findings, Is.Empty);
+        var mismatch = scientific.Replace("5e-1", "5.01e-1", StringComparison.Ordinal);
+        Assert.That(DCCSchematron.Validate(mismatch).Findings.Single().Id, Is.EqualTo("REL-RATIO"));
     }
 
     [Test]
