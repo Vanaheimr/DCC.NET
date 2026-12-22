@@ -159,10 +159,11 @@ public static partial class DCCMonteCarlo
 
     /// <summary>Evaluate an existing sample without changing its order.</summary>
     public static DCCMonteCarloResult Summarize(IEnumerable<Decimal> samples, Decimal probability = 0.95m,
-                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric)
+                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric,
+                                               DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
-        var values = samples.ToArray();
+        var values = DCCSimulationLimits.Samples(samples, limits).ToArray();
         return Summary(values, Gap(values.Length, probability, interval), probability, interval);
     }
 
@@ -194,9 +195,11 @@ public static partial class DCCMonteCarlo
     /// <summary>Evaluate the scalar model once per trial, with a continuous random stream.</summary>
     public static DCCMonteCarloResult Propagate(Func<DCCMonteCarloSampler, Decimal> model, Int32 trials, UInt64 seed,
                                                Decimal probability = 0.95m,
-                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric)
+                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric,
+                                               DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(model);
+        DCCSimulationLimits.Check(trials, limits);
         var q = Gap(trials, probability, interval);
         var random = new DCCMonteCarloSampler(seed);
         var values = new Decimal[trials];
@@ -222,13 +225,14 @@ public static partial class DCCMonteCarlo
     public static DCCMonteCarloAdaptiveResult Adaptive(Func<DCCMonteCarloSampler, Decimal> model,
                                                        Int32 maxBatches, UInt64 seed, Int32 significantDigits = 2,
                                                        Decimal probability = 0.95m,
-                                                       DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric)
-        => AdaptiveCore(model, maxBatches, seed, significantDigits, probability, interval, forValidation: false);
+                                                       DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric,
+                                                       DCCSimulationLimits? limits = null)
+        => AdaptiveCore(model, maxBatches, seed, significantDigits, probability, interval, forValidation: false, limits);
 
     internal static DCCMonteCarloAdaptiveResult AdaptiveCore(Func<DCCMonteCarloSampler, Decimal> model,
                                                              Int32 maxBatches, UInt64 seed, Int32 significantDigits,
                                                              Decimal probability, DCCMonteCarloInterval interval,
-                                                             Boolean forValidation)
+                                                             Boolean forValidation, DCCSimulationLimits? limits)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBatches, 2);
@@ -239,6 +243,7 @@ public static partial class DCCMonteCarlo
         var tail = Scale - DCCGum.Scaled(probability);
         var size = BigInteger.Max(10000, (100 * Scale + tail - 1) / tail);
         if (size * maxBatches > Int32.MaxValue) throw new ArgumentOutOfRangeException(nameof(maxBatches));
+        DCCSimulationLimits.Check((Int32) (size * maxBatches), limits);
         var n = (Int32) size;
         var q = Gap(n, probability, interval);
         var random = new DCCMonteCarloSampler(seed);

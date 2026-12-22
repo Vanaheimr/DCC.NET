@@ -267,7 +267,7 @@ public static class DCCMcborSignature
         CBORValue outer;
         try
         {
-            outer = CBORValue.Parse(existingMcborBytes, CBORReaderOptions.Canonical);
+            outer = DCCResourceLimits.Default.ParseCbor(existingMcborBytes);
         }
         catch (CBORException ex)
         {
@@ -306,6 +306,7 @@ public static class DCCMcborSignature
         if (sigsVal.Kind != CBORValueKind.Array || sigsVal.AsArray().Count == 0)
             throw new FormatException("Existing COSE_Sign envelope must contain at least one COSE_Signature entry.");
 
+        DCCResourceLimits.Default.Signatures(sigsVal.AsArray().Count + 1);
         foreach (var existing in sigsVal.AsArray())
             CheckExistingCertificateHeaders(existing);
 
@@ -325,7 +326,9 @@ public static class DCCMcborSignature
                 CBORValue.FromArray(combinedSignatures)
             ]));
 
-        return updatedEnvelope.ToByteArray(CBORWriterOptions.Canonical);
+        var encoded = updatedEnvelope.ToByteArray(CBORWriterOptions.Canonical);
+        DCCResourceLimits.Default.CheckCbor(encoded);
+        return encoded;
     }
 
     /// <summary>
@@ -367,7 +370,9 @@ public static class DCCMcborSignature
                 CBORValue.FromArray(signatures)
             ]));
 
-        return envelope.ToByteArray(CBORWriterOptions.Canonical);
+        var encoded = envelope.ToByteArray(CBORWriterOptions.Canonical);
+        DCCResourceLimits.Default.CheckCbor(encoded);
+        return encoded;
     }
 
     private static CBORValue BuildCoseSignatureEntry(DCCSigningCredential           credential,
@@ -476,8 +481,9 @@ public static class DCCMcborSignature
                                                              Boolean                          validateSchema,
                                                              Boolean                          validateSchematron,
                                                              DCCSignaturePolicy               policy      = DCCSignaturePolicy.RequireAllPresentValid,
-                                                             ReadOnlySpan<Byte>               externalAad = default)
-        => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters(), validateSchema, validateSchematron);
+                                                             ReadOnlySpan<Byte>               externalAad = default,
+                                                             DCCResourceLimits? limits = null)
+        => VerifyCore(signedMcborBytes, trustedKeys, policy, externalAad, GetDefaultImporters(), validateSchema, validateSchematron, limits);
 
     /// <summary>Verifies a signed <c>mCBOR-DCC</c> envelope using a trusted <see cref="ECDsa"/> public key.</summary>
     public static DCCMcborSignatureVerificationResult Verify(ReadOnlySpan<Byte> signedMcborBytes,
@@ -604,17 +610,39 @@ public static class DCCMcborSignature
                                                                    ReadOnlySpan<Byte>               externalAad,
                                                                    EmbeddedMcborKeyImporters        importers,
                                                                    Boolean                          validateSchema = false,
-                                                                   Boolean                          validateSchematron = false)
+                                                                   Boolean                          validateSchematron = false,
+                                                                   DCCResourceLimits? limits = null)
+    {
+        try
+        {
+            return VerifyBounded(signedMcborBytes, trustedKeys, policy, externalAad, importers, validateSchema, validateSchematron,
+                                 limits ?? DCCResourceLimits.Default);
+        }
+        catch (DCCLimitException ex)
+        {
+            return new DCCMcborSignatureVerificationResult([], [], [ex.Message]) { Checks = new(LimitCode: ex.Code) };
+        }
+    }
+
+    private static DCCMcborSignatureVerificationResult VerifyBounded(ReadOnlySpan<Byte>               signedMcborBytes,
+                                                                     IEnumerable<DCCVerificationKey>? trustedKeys,
+                                                                     DCCSignaturePolicy               policy,
+                                                                     ReadOnlySpan<Byte>               externalAad,
+                                                                     EmbeddedMcborKeyImporters        importers,
+                                                                     Boolean                          validateSchema,
+                                                                     Boolean                          validateSchematron,
+                                                                     DCCResourceLimits limits)
     {
         var errors      = new List<String>();
         var subjects    = new List<String>();
         var sigInfos    = new List<DCCMcborSingleSignatureInfo>();
-        var trustedList = trustedKeys?.ToArray();
+        var remaining = limits.KeyBudget();
+        var trustedList = trustedKeys?.Take(remaining + 1).ToArray();
 
         CBORValue outer;
         try
         {
-            outer = CBORValue.Parse(signedMcborBytes, CBORReaderOptions.Canonical);
+            outer = limits.ParseCbor(signedMcborBytes);
         }
         catch (CBORException ex)
         {
@@ -641,9 +669,9 @@ public static class DCCMcborSignature
                 errors.Add("Expected a COSE_Sign (CBOR Tag 98) mCBOR-DCC envelope.");
                 try
                 {
-                    return Finish(DCCMcborCodec.DecodeFromValue(outer));
+                    return Finish(DCCMcborCodec.DecodeParsed(outer, limits));
                 }
-                catch (Exception ex) when (ex is FormatException or CBORException or ArgumentException)
+                catch (Exception ex) when (ex is not DCCLimitException && ex is (FormatException or CBORException or ArgumentException))
                 {
                     return new DCCMcborSignatureVerificationResult([], [], [.. errors, ex.Message]);
                 }
@@ -671,7 +699,7 @@ public static class DCCMcborSignature
         else
         {
             bodyProtectedBytes = bodyProtVal.AsBytes();
-            if (!TryValidateBodyProtected(bodyProtectedBytes, out var bodyErr) && bodyErr is not null)
+            if (!TryValidateBodyProtected(bodyProtectedBytes, out var bodyErr, limits) && bodyErr is not null)
                 errors.Add(bodyErr);
         }
 
@@ -688,13 +716,14 @@ public static class DCCMcborSignature
         if (errors.Count != 0)
             return new DCCMcborSignatureVerificationResult([], [], errors);
 
+        if (sigsVal.Kind == CBORValueKind.Array) limits.Signatures(sigsVal.Count);
         var payloadBytes = payloadVal.AsBytes();
         DigitalCalibrationCertificate decodedCert;
         try
         {
-            decodedCert = DCCMcborCodec.DecodeFromBytes(payloadBytes);
+            decodedCert = DCCMcborCodec.DecodeFromBytes(payloadBytes, limits);
         }
-        catch (Exception ex) when (ex is FormatException or CBORException or ArgumentException)
+        catch (Exception ex) when (ex is not DCCLimitException && ex is (FormatException or CBORException or ArgumentException))
         {
             return new DCCMcborSignatureVerificationResult([], [], [$"Invalid inner mCBOR-DCC payload: {ex.Message}"]);
         }
@@ -721,7 +750,9 @@ public static class DCCMcborSignature
                 externalAadBytes:   externalAadBytes,
                 trustedList:        trustedList,
                 importers:          importers,
-                subjects:           subjects);
+                subjects:           subjects,
+                limits:             limits,
+                remaining:          ref remaining);
 
             sigInfos.Add(info);
             if (!info.IsValid && info.Error is not null)
@@ -738,7 +769,8 @@ public static class DCCMcborSignature
                                                                          Byte[]                     externalAadBytes,
                                                                          DCCVerificationKey[]?      trustedList,
                                                                          EmbeddedMcborKeyImporters  importers,
-                                                                         List<String>               subjects)
+                                                                         List<String>               subjects,
+                                                                         DCCResourceLimits limits, ref Int32 remaining)
     {
         if (sigEntry.Kind != CBORValueKind.Array || sigEntry.AsArray().Count != 3)
         {
@@ -785,7 +817,7 @@ public static class DCCMcborSignature
         CBORValue signProtDecoded;
         try
         {
-            signProtDecoded = CBORValue.Parse(signProtectedBytes, CBORReaderOptions.Canonical);
+            signProtDecoded = limits.ParseCbor(signProtectedBytes);
         }
         catch (CBORException ex)
         {
@@ -918,6 +950,7 @@ public static class DCCMcborSignature
                     unavailable = true;
                     for (var i = 0; i < trustedList.Length; i++)
                     {
+                        DCCResourceLimits.Attempt(ref remaining);
                         var valid = VerifyWithKey(trustedList[i], resolvedAlg, sigStructureBytes, signatureBytes);
                         if (!valid.HasValue) continue;
                         unavailable = false;
@@ -966,6 +999,7 @@ public static class DCCMcborSignature
                 {
                     using (embeddedVk)
                     {
+                        DCCResourceLimits.Attempt(ref remaining);
                         sigOk = VerifyWithKey(embeddedVk, resolvedAlg, sigStructureBytes, signatureBytes) == true;
                         if (!sigOk)
                             keyErr = $"Signature #{index} ({resolvedAlg.DisplayId}): cryptographic signature verification failed.";
@@ -1501,7 +1535,7 @@ public static class DCCMcborSignature
                CBORValue.FromBytes(payloadBytes)
            ]).ToByteArray(CBORWriterOptions.Canonical);
 
-    private static Boolean TryValidateBodyProtected(Byte[] bodyProtectedBytes, out String? error)
+    private static Boolean TryValidateBodyProtected(Byte[] bodyProtectedBytes, out String? error, DCCResourceLimits? limits = null)
     {
         error = null;
         if (bodyProtectedBytes.Length == 0)
@@ -1513,7 +1547,7 @@ public static class DCCMcborSignature
         CBORValue decoded;
         try
         {
-            decoded = CBORValue.Parse(bodyProtectedBytes, CBORReaderOptions.Canonical);
+            decoded = (limits ?? DCCResourceLimits.Default).ParseCbor(bodyProtectedBytes);
         }
         catch (CBORException ex)
         {
@@ -1602,7 +1636,7 @@ public static class DCCMcborSignature
         CBORValue decoded;
         try
         {
-            decoded = CBORValue.Parse(parts[0].AsBytes(), CBORReaderOptions.Canonical);
+            decoded = DCCResourceLimits.Default.ParseCbor(parts[0].AsBytes());
         }
         catch (CBORException ex)
         {

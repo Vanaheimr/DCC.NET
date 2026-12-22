@@ -607,7 +607,7 @@ public sealed record DSICovarianceMatrix
     {
         ArgumentNullException.ThrowIfNull(columns);
 
-        var cols = columns.Select(c => (IReadOnlyList<DSICovarianceComponent>) [.. c]).ToArray();
+        var cols = DCCSimulationLimits.Axis(columns).Select(c => (IReadOnlyList<DSICovarianceComponent>) [.. DCCSimulationLimits.Axis(c)]).ToArray();
         if (cols.Length == 0 || cols.Any(c => c.Count != cols.Length))
             throw new ArgumentException("A D-SI covariance matrix must be non-empty and square (n columns of n components).");
 
@@ -666,6 +666,7 @@ public sealed record DSICovarianceMatrix
         if (colElements.Length == 0)
             return false;
 
+        DCCSimulationLimits.Dimension(colElements.Length);
         var cols = new List<List<DSICovarianceComponent>>(colElements.Length);
         foreach (var colEl in colElements)
         {
@@ -702,6 +703,7 @@ public sealed record DSICovarianceMatrix
         if (colElements.Length == 0)
             return false;
 
+        DCCSimulationLimits.Dimension(colElements.Length);
         var cols = new List<List<DSICovarianceComponent>>(colElements.Length);
         foreach (var colEl in colElements)
         {
@@ -711,6 +713,7 @@ public sealed record DSICovarianceMatrix
                 if (!DSIXmlFormatting.TryParseDecimalList(covXmlList.Element(si + "valueXMLList")?.Value, out var vals))
                     return false;
 
+                DCCSimulationLimits.Dimension(rowList.Count + vals.Length);
                 var units = DSIXmlFormatting.SplitXmlList(covXmlList.Element(si + "unitXMLList")?.Value);
                 if (units.Length != vals.Length && units.Length != 1)
                     return false;

@@ -28,6 +28,7 @@ public sealed class DCCJointRegion
     public static DCCJointRegion Box(IReadOnlyList<DCCConformityLimits> limits)
     {
         ArgumentNullException.ThrowIfNull(limits);
+        DCCSimulationLimits.Dimension(limits.Count);
         if (limits.Count < 2) throw new ArgumentException("Expected at least two coordinates.");
         var axes = limits.Select(l => new DCCConformity(l).Tolerance).ToArray();
         var text = String.Join(",", axes.Select(a => $"[{Number(a.Lower)},{Number(a.Upper)}]"));
@@ -45,6 +46,7 @@ public sealed class DCCJointRegion
         ArgumentNullException.ThrowIfNull(center);
         ArgumentNullException.ThrowIfNull(shape);
         var n = center.Count;
+        DCCSimulationLimits.Dimension(n);
         if (n < 2 || radius <= 0 || shape.Count != n || shape.Any(row => row is null || row.Count != n))
             throw new ArgumentException("Expected a positive radius and matching square shape.");
         var matrix = new BigInteger[n, n];
@@ -133,12 +135,12 @@ public sealed class DCCJointConformity
     }
 
     /// <summary>Estimate the joint posterior probability from paired samples, preserving dependence.</summary>
-    public DCCJointAssessment AssessSamples(IReadOnlyList<Decimal> measured, IEnumerable<IReadOnlyList<Decimal>> samples)
+    public DCCJointAssessment AssessSamples(IReadOnlyList<Decimal> measured, IEnumerable<IReadOnlyList<Decimal>> samples, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         var accepted = Acceptance.Contains(measured);
         Int64 total = 0, conforming = 0;
-        foreach (var row in samples)
+        foreach (var row in DCCSimulationLimits.Samples(samples, limits, axes.Length))
         {
             total++;
             if (Tolerance.Contains(row)) conforming++;
@@ -148,12 +150,13 @@ public sealed class DCCJointConformity
 
     /// <summary>Evaluate a vector model once per trial with a reproducible simulation stream.</summary>
     public DCCJointAssessment AssessMonteCarlo(IReadOnlyList<Decimal> measured,
-        Func<DCCMonteCarloSampler, IReadOnlyList<Decimal>> model, Int32 trials, UInt64 seed)
+        Func<DCCMonteCarloSampler, IReadOnlyList<Decimal>> model, Int32 trials, UInt64 seed, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(trials);
+        DCCSimulationLimits.Check(trials, limits, axes.Length);
         var rng = new DCCMonteCarloSampler(seed);
-        return AssessSamples(measured, Enumerable.Range(0, trials).Select(_ => model(rng)));
+        return AssessSamples(measured, Enumerable.Range(0, trials).Select(_ => model(rng)), limits);
     }
 
     private Func<DCCMonteCarloSampler, Decimal[]> Normal(IReadOnlyList<Decimal> means, DSICovarianceMatrix covariance)
@@ -173,14 +176,18 @@ public sealed class DCCJointConformity
 
     /// <summary>Simulate a Gaussian posterior with a D-SI covariance, including singular matrices.</summary>
     public DCCJointAssessment AssessNormal(IReadOnlyList<Decimal> measured, IReadOnlyList<Decimal> means,
-        DSICovarianceMatrix covariance, Int32 trials, UInt64 seed)
-        => AssessMonteCarlo(measured, Normal(means, covariance), trials, seed);
+        DSICovarianceMatrix covariance, Int32 trials, UInt64 seed, DCCSimulationLimits? limits = null)
+    {
+        DCCSimulationLimits.Check(trials, limits, axes.Length);
+        return AssessMonteCarlo(measured, Normal(means, covariance), trials, seed, limits);
+    }
 
     /// <summary>Simulate a Gaussian posterior with standard uncertainties and a validated correlation matrix.</summary>
     public DCCJointAssessment AssessCorrelatedNormal(IReadOnlyList<Decimal> measured, IReadOnlyList<Decimal> means,
-        IReadOnlyList<Decimal> uncertainties, IReadOnlyList<IReadOnlyList<Decimal>> correlations, Int32 trials, UInt64 seed)
+        IReadOnlyList<Decimal> uncertainties, IReadOnlyList<IReadOnlyList<Decimal>> correlations, Int32 trials, UInt64 seed, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(means);
+        DCCSimulationLimits.Check(trials, limits, axes.Length);
         var r = ValidateCorrelations(uncertainties, correlations);
         if (means.Count != axes.Length || r.Dimension != axes.Length) throw new ArgumentException("Wrong input dimension.");
         var draw = DCCMonteCarlo.MultivariateNormal(new Decimal[axes.Length], r);
@@ -188,15 +195,15 @@ public sealed class DCCJointConformity
             var z = draw(rng);
             for (var i = 0; i < z.Length; i++) z[i] = means[i] + uncertainties[i] * z[i];
             return z;
-        }, trials, seed);
+        }, trials, seed, limits);
     }
 
     /// <summary>Estimate unconditional risks over paired true and measured vectors.</summary>
-    public DCCGlobalRisks GlobalSamples(IEnumerable<(IReadOnlyList<Decimal> Property, IReadOnlyList<Decimal> Measured)> pairs)
+    public DCCGlobalRisks GlobalSamples(IEnumerable<(IReadOnlyList<Decimal> Property, IReadOnlyList<Decimal> Measured)> pairs, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(pairs);
         Int64 total = 0, conforming = 0, accepted = 0, consumer = 0, producer = 0;
-        foreach (var (property, measured) in pairs)
+        foreach (var (property, measured) in DCCSimulationLimits.Samples(pairs, limits, axes.Length, paired: true))
         {
             var c = Tolerance.Contains(property);
             var a = Acceptance.Contains(measured);
@@ -214,9 +221,10 @@ public sealed class DCCJointConformity
     /// <summary>Gaussian process with independent additive Gaussian measurement errors.
     /// Each covariance can have correlated components. Bias is measured minus true.</summary>
     public DCCGlobalRisks GlobalNormal(IReadOnlyList<Decimal> means, DSICovarianceMatrix process,
-        DSICovarianceMatrix measurement, Int32 trials, UInt64 seed, IReadOnlyList<Decimal>? bias = null)
+        DSICovarianceMatrix measurement, Int32 trials, UInt64 seed, IReadOnlyList<Decimal>? bias = null, DCCSimulationLimits? limits = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(trials);
+        DCCSimulationLimits.Check(trials, limits, axes.Length, paired: true);
         var property = Normal(means, process);
         var error = Normal(bias ?? new Decimal[axes.Length], measurement);
         var rng = new DCCMonteCarloSampler(seed);
@@ -230,7 +238,7 @@ public sealed class DCCJointConformity
                 yield return (x, y);
             }
         }
-        return GlobalSamples(Pairs());
+        return GlobalSamples(Pairs(), limits);
     }
 
     /// <summary>Issue one aggregate status referencing every identified scalar quantity in axis order.</summary>

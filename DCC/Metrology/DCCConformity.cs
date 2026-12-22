@@ -168,11 +168,11 @@ public sealed class DCCConformity
     }
 
     /// <summary>Use equally weighted posterior draws, for example from a nonlinear Monte Carlo model.</summary>
-    public DCCConformityResult AssessSamples(Decimal measuredValue, IEnumerable<Decimal> samples)
+    public DCCConformityResult AssessSamples(Decimal measuredValue, IEnumerable<Decimal> samples, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         Int64 total = 0, conforming = 0;
-        foreach (var sample in samples)
+        foreach (var sample in DCCSimulationLimits.Samples(samples, limits))
         {
             total++;
             if (Tolerance.Contains(sample)) conforming++;
@@ -199,11 +199,11 @@ public sealed class DCCConformity
     }
 
     /// <summary>Estimate unconditional probabilities from paired property and measurement draws.</summary>
-    public DCCGlobalRisks GlobalSamples(IEnumerable<(Decimal Property, Decimal Measurement)> pairs)
+    public DCCGlobalRisks GlobalSamples(IEnumerable<(Decimal Property, Decimal Measurement)> pairs, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(pairs);
         Int64 total = 0, conforming = 0, accepted = 0, consumer = 0, producer = 0;
-        foreach (var (property, measurement) in pairs)
+        foreach (var (property, measurement) in DCCSimulationLimits.Samples(pairs, limits, paired: true))
         {
             total++;
             var c = Tolerance.Contains(property);

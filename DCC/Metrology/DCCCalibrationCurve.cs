@@ -112,7 +112,7 @@ public sealed class DCCCalibrationCurve
 
         ArgumentNullException.ThrowIfNull(points);
 
-        var sorted = points.OrderBy(p => p.IndicatedValue).ToArray();
+        var sorted = DCCSimulationLimits.Samples(points).OrderBy(p => p.IndicatedValue).ToArray();
         if (sorted.Length < 2)
             throw new ArgumentException("A piecewise-linear calibration curve requires at least 2 calibration points.", nameof(points));
 
@@ -148,6 +148,7 @@ public sealed class DCCCalibrationCurve
         ArgumentNullException.ThrowIfNull(referencePoints);
         ArgumentNullException.ThrowIfNull(indicatedPoints);
 
+        DCCSimulationLimits.Check(referencePoints.Count, null, paired: true);
         if (referencePoints.Count != indicatedPoints.Count)
             throw new ArgumentException($"Reference vector count ({referencePoints.Count}) must match indicated vector count ({indicatedPoints.Count}).");
 
@@ -193,6 +194,8 @@ public sealed class DCCCalibrationCurve
         ArgumentNullException.ThrowIfNull(referenceList);
         ArgumentNullException.ThrowIfNull(indicatedList);
 
+        DCCSimulationLimits.Check(referenceList.Values.Count, null);
+        DCCSimulationLimits.Check(indicatedList.Values.Count, null);
         if (!referenceList.TryToMetrologicalValues(out var refValues, allowStandardUncertaintyFallback: true))
             throw new ArgumentException("Could not convert reference DSIRealListXmlList into MetrologicalValue points.", nameof(referenceList));
 
@@ -212,6 +215,8 @@ public sealed class DCCCalibrationCurve
         ArgumentNullException.ThrowIfNull(referenceList);
         ArgumentNullException.ThrowIfNull(indicatedList);
 
+        DCCSimulationLimits.Check(referenceList.Items.Count, null);
+        DCCSimulationLimits.Check(indicatedList.Items.Count, null);
         var refValues = new MetrologicalValue[referenceList.Items.Count];
         for (var i = 0; i < referenceList.Items.Count; i++)
         {

@@ -72,7 +72,11 @@ public static class DCCMcborCodec
     /// </summary>
     public static Byte[] EncodeToBytes(DigitalCalibrationCertificate certificate,
                                        Boolean                       stripNonCanonicalXmlSignatures = false)
-        => EncodeToValue(certificate, stripNonCanonicalXmlSignatures).ToByteArray(CBORWriterOptions.Canonical);
+    {
+        var encoded = EncodeToValue(certificate, stripNonCanonicalXmlSignatures).ToByteArray(CBORWriterOptions.Canonical);
+        DCCResourceLimits.Default.CheckCbor(encoded);
+        return encoded;
+    }
 
     /// <summary>
     /// Renders a <see cref="DigitalCalibrationCertificate"/> as human-readable <c>mJSON-DCC</c> text via <see cref="CBORJSON"/>,
@@ -89,26 +93,33 @@ public static class DCCMcborCodec
     /// <summary>
     /// Decodes a <see cref="DigitalCalibrationCertificate"/> from a <see cref="CBORValue"/> (<c>#6.55799(DccRootMap)</c>).
     /// </summary>
-    public static DigitalCalibrationCertificate DecodeFromValue(CBORValue value)
+    public static DigitalCalibrationCertificate DecodeFromValue(CBORValue value, DCCResourceLimits? limits = null)
+    {
+        limits ??= DCCResourceLimits.Default;
+        limits.CheckTree(value);
+        return DecodeParsed(value, limits);
+    }
+
+    internal static DigitalCalibrationCertificate DecodeParsed(CBORValue value, DCCResourceLimits limits)
     {
         var rootMapVal = value.HasTag(CBORTag.SelfDescribedCBOR) ? value.UntaggedValue : value;
         if (rootMapVal.Kind != CBORValueKind.Map)
             throw new FormatException($"Expected mCBOR-DCC root map, but found CBOR '{rootMapVal.Kind}'.");
 
-        return DecodeRootMap(rootMapVal);
+        return DecodeRootMap(rootMapVal, limits);
     }
 
     /// <summary>
     /// Decodes a <see cref="DigitalCalibrationCertificate"/> from deterministic binary <c>mCBOR-DCC</c> bytes,
     /// strictly enforcing RFC 8949 §4.2.1 / §4.2.2 deterministic encoding (<see cref="CBORReaderOptions.Canonical"/>).
     /// </summary>
-    public static DigitalCalibrationCertificate DecodeFromBytes(ReadOnlySpan<Byte> mcborBytes)
+    public static DigitalCalibrationCertificate DecodeFromBytes(ReadOnlySpan<Byte> mcborBytes, DCCResourceLimits? limits = null)
     {
-        var parsed = CBORValue.Parse(mcborBytes, CBORReaderOptions.Canonical);
+        var parsed = (limits ?? DCCResourceLimits.Default).ParseCbor(mcborBytes);
         if (!parsed.HasTag(CBORTag.SelfDescribedCBOR))
             throw new FormatException("Unsigned mCBOR-DCC payload must be wrapped in IANA Self-Described CBOR Tag 55799 (0xd9d9f7).");
 
-        return DecodeFromValue(parsed);
+        return DecodeParsed(parsed, limits ?? DCCResourceLimits.Default);
     }
 
     /// <summary>
@@ -122,27 +133,29 @@ public static class DCCMcborCodec
     /// to verify signatures.
     /// </remarks>
     public static DigitalCalibrationCertificate ParseAuto(ReadOnlySpan<Byte> data,
-                                                          Boolean            validateXmlSchema = false)
+                                                          Boolean            validateXmlSchema = false, DCCResourceLimits? limits = null)
     {
+        limits ??= DCCResourceLimits.Default;
+        limits.Bytes(data.Length);
         if (data.IsEmpty)
             throw new FormatException("Cannot parse an empty DCC payload.");
 
         // 1. Self-Described CBOR Tag 55799 (0xD9 0xD9 0xF7)
         if (data.Length >= 3 && data[0] == 0xD9 && data[1] == 0xD9 && data[2] == 0xF7)
         {
-            var cbor  = CBORValue.Parse(data, CBORReaderOptions.Canonical);
+            var cbor  = limits.ParseCbor(data);
             var inner = cbor.UntaggedValue;
             if (inner.HasTag(CBORTag.COSESign))
-                return ExtractCertificateFromCoseSign(inner.UntaggedValue);
+                return ExtractCertificateFromCoseSign(inner.UntaggedValue, limits);
 
-            return DecodeFromValue(cbor);
+            return DecodeParsed(cbor, limits);
         }
 
         // 2. COSE_Sign Tag 98 (0xD8 0x62)
         if (data.Length >= 2 && data[0] == 0xD8 && data[1] == 0x62)
         {
-            var cbor = CBORValue.Parse(data, CBORReaderOptions.Canonical);
-            return ExtractCertificateFromCoseSign(cbor.UntaggedValue);
+            var cbor = limits.ParseCbor(data);
+            return ExtractCertificateFromCoseSign(cbor.UntaggedValue, limits);
         }
 
         // 3. UTF-8 DCC-XML (after optional UTF-8 BOM and leading XML whitespace)
@@ -157,13 +170,13 @@ public static class DCCMcborCodec
         if (idx < slice.Length && slice[idx] == (Byte) '<')
         {
             var xmlText = Encoding.UTF8.GetString(slice);
-            return DigitalCalibrationCertificate.Parse(xmlText, validateSchema: validateXmlSchema);
+            return DigitalCalibrationCertificate.Parse(xmlText, validateSchema: validateXmlSchema, limits: limits);
         }
 
         throw new FormatException("Unrecognized DCC payload format (expected Tag 55799 mCBOR-DCC, Tag 98 COSE_Sign mCBOR-DCC, or UTF-8 DCC-XML).");
     }
 
-    private static DigitalCalibrationCertificate ExtractCertificateFromCoseSign(CBORValue coseArray)
+    private static DigitalCalibrationCertificate ExtractCertificateFromCoseSign(CBORValue coseArray, DCCResourceLimits limits)
     {
         if (coseArray.Kind != CBORValueKind.Array || coseArray.Count != 4)
             throw new FormatException("COSE_Sign (Tag 98) must wrap a 4-element CBOR array.");
@@ -172,7 +185,16 @@ public static class DCCMcborCodec
         if (payloadItem.Kind != CBORValueKind.ByteString)
             throw new FormatException("COSE_Sign payload in mCBOR-DCC must be a non-null byte string.");
 
-        return DecodeFromBytes(payloadItem.AsBytes());
+        var slots = coseArray.ItemAt(3);
+        if (slots.Kind != CBORValueKind.Array) throw new FormatException("Expected COSE signatures.");
+        limits.Signatures(slots.Count);
+        if (coseArray.ItemAt(0).Kind == CBORValueKind.ByteString)
+            limits.CheckCbor(coseArray.ItemAt(0).AsBytes());
+        foreach (var slot in slots.AsArray())
+            if (slot.Kind == CBORValueKind.Array && slot.Count > 0 && slot.ItemAt(0).Kind == CBORValueKind.ByteString)
+                limits.CheckCbor(slot.ItemAt(0).AsBytes());
+
+        return DecodeFromBytes(payloadItem.AsBytes(), limits);
     }
 
     #endregion
@@ -1517,6 +1539,12 @@ public static class DCCMcborCodec
             };
 
             var covVal = RequireField(map, "covarianceMatrix", fieldName);
+            if (covVal.Kind == CBORValueKind.Array)
+            {
+                DCCSimulationLimits.Dimension(covVal.Count);
+                foreach (var column in covVal.AsArray())
+                    if (column.Kind == CBORValueKind.Array) DCCSimulationLimits.Dimension(column.Count);
+            }
             var cols   = DecodeArray(covVal, $"{fieldName}.covarianceMatrix", (colVal, colPath) =>
                 (IEnumerable<DSICovarianceComponent>) DecodeArray(colVal, colPath, (compVal, compPath) =>
                 {
@@ -1585,6 +1613,7 @@ public static class DCCMcborCodec
         if (includeXmlSignatures)
         {
             var rawSigs = cert.GetRawXmlSignatures();
+            DCCResourceLimits.Default.Signatures(rawSigs.Count);
             if (rawSigs.Count > 0)
                 AddTextArray(entries, "xmlSignatures", rawSigs);
         }
@@ -1592,7 +1621,7 @@ public static class DCCMcborCodec
         return CBORValue.FromMap(entries);
     }
 
-    private static DigitalCalibrationCertificate DecodeRootMap(CBORValue rootVal)
+    private static DigitalCalibrationCertificate DecodeRootMap(CBORValue rootVal, DCCResourceLimits limits)
     {
         var map    = IndexMap(rootVal, "DccRootMap");
         var format = RequireText(map, "format", "DccRootMap");
@@ -1618,13 +1647,15 @@ public static class DCCMcborCodec
 
         var doc = map.TryGetValue("document", out var docVal) ? DecodeByteData(docVal, "document") : null;
 
+        limits.Signatures(map.TryGetValue("xmlSignatures", out var embedded) && embedded.Kind == CBORValueKind.Array
+                              ? embedded.Count : 0);
         String[]?   rawXmlSigs = OptionalTextArray(map, "xmlSignatures");
         XElement[]? parsedSigs = null;
         if (rawXmlSigs is { Length: > 0 })
         {
             parsedSigs = new XElement[rawXmlSigs.Length];
             for (var i = 0; i < rawXmlSigs.Length; i++)
-                parsedSigs[i] = XElement.Parse(rawXmlSigs[i], LoadOptions.PreserveWhitespace);
+                parsedSigs[i] = limits.ReadSignature(rawXmlSigs[i]);
         }
 
         var cert = new DigitalCalibrationCertificate(
@@ -3600,15 +3631,15 @@ public sealed partial record DigitalCalibrationCertificate
     /// <summary>
     /// Decodes a <see cref="DigitalCalibrationCertificate"/> from a <c>mCBOR-DCC</c> <see cref="CBORValue"/>.
     /// </summary>
-    public static DigitalCalibrationCertificate FromMcborValue(CBORValue value)
-        => DCCMcborCodec.DecodeFromValue(value);
+    public static DigitalCalibrationCertificate FromMcborValue(CBORValue value, DCCResourceLimits? limits = null)
+        => DCCMcborCodec.DecodeFromValue(value, limits);
 
     /// <summary>
     /// Decodes a <see cref="DigitalCalibrationCertificate"/> from deterministic binary <c>mCBOR-DCC</c> bytes
     /// (<see cref="CBORReaderOptions.Canonical"/>).
     /// </summary>
-    public static DigitalCalibrationCertificate FromMcborBytes(ReadOnlySpan<Byte> mcborBytes)
-        => DCCMcborCodec.DecodeFromBytes(mcborBytes);
+    public static DigitalCalibrationCertificate FromMcborBytes(ReadOnlySpan<Byte> mcborBytes, DCCResourceLimits? limits = null)
+        => DCCMcborCodec.DecodeFromBytes(mcborBytes, limits);
 
     /// <summary>
     /// Asynchronously writes this certificate's deterministic RFC 8949 binary <c>mCBOR-DCC (v1)</c> bytes
@@ -3634,13 +3665,19 @@ public sealed partial record DigitalCalibrationCertificate
     /// </summary>
     /// <param name="source">Readable source stream.</param>
     /// <param name="cancellationToken">Optional cancellation token.</param>
+    public static Task<DigitalCalibrationCertificate> LoadMcborAsync(Stream            source,
+                                                                     CancellationToken cancellationToken = default)
+        => LoadMcborAsync(source, DCCResourceLimits.Default, cancellationToken);
+
+    /// <summary>Read a bounded input stream with explicit document limits.</summary>
     public static async Task<DigitalCalibrationCertificate> LoadMcborAsync(Stream            source,
+                                                                           DCCResourceLimits limits,
                                                                            CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        using var ms = new MemoryStream();
-        await source.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-        return FromMcborBytes(ms.ToArray());
+        ArgumentNullException.ThrowIfNull(limits);
+        var bytes = await limits.ReadAsync(source, cancellationToken).ConfigureAwait(false);
+        return FromMcborBytes(bytes, limits);
     }
 
     /// <summary>
@@ -3651,14 +3688,21 @@ public sealed partial record DigitalCalibrationCertificate
     /// <param name="source">Readable source stream.</param>
     /// <param name="validateXmlSchema">Whether to enforce offline XSD validation when the input is UTF-8 <c>DCC-XML</c>.</param>
     /// <param name="cancellationToken">Optional cancellation token.</param>
+    public static Task<DigitalCalibrationCertificate> ParseAutoAsync(Stream            source,
+                                                                     Boolean           validateXmlSchema = false,
+                                                                     CancellationToken cancellationToken = default)
+        => ParseAutoAsync(source, DCCResourceLimits.Default, validateXmlSchema, cancellationToken);
+
+    /// <summary>Read a bounded input stream with explicit document limits.</summary>
     public static async Task<DigitalCalibrationCertificate> ParseAutoAsync(Stream            source,
+                                                                           DCCResourceLimits limits,
                                                                            Boolean           validateXmlSchema = false,
                                                                            CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        using var ms = new MemoryStream();
-        await source.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-        return ParseAuto(ms.ToArray(), validateXmlSchema);
+        ArgumentNullException.ThrowIfNull(limits);
+        var bytes = await limits.ReadAsync(source, cancellationToken).ConfigureAwait(false);
+        return ParseAuto(bytes, validateXmlSchema, limits);
     }
 
     /// <summary>
@@ -3666,8 +3710,8 @@ public sealed partial record DigitalCalibrationCertificate
     /// a signed <c>mCBOR-DCC</c> <c>COSE_Sign</c> envelope (Tag <c>98</c>, unwrapping its inner payload),
     /// or a UTF-8 <c>DCC-XML</c> document.
     /// </summary>
-    public static DigitalCalibrationCertificate ParseAuto(ReadOnlySpan<Byte> data, Boolean validateXmlSchema = false)
-        => DCCMcborCodec.ParseAuto(data, validateXmlSchema);
+    public static DigitalCalibrationCertificate ParseAuto(ReadOnlySpan<Byte> data, Boolean validateXmlSchema = false, DCCResourceLimits? limits = null)
+        => DCCMcborCodec.ParseAuto(data, validateXmlSchema, limits);
 
     /// <summary>
     /// Encodes and signs this certificate into a deterministic RFC 9052 <c>COSE_Sign</c> (CBOR Tag <c>98</c>) <c>mCBOR-DCC</c> envelope.

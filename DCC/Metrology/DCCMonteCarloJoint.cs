@@ -80,34 +80,52 @@ public static partial class DCCMonteCarlo
     private static Decimal[] Snapshot(IReadOnlyList<Decimal> row, Int32? dimension)
     {
         ArgumentNullException.ThrowIfNull(row);
+        DCCSimulationLimits.Dimension(row.Count);
         if (row.Count < 2 || dimension.HasValue && row.Count != dimension.Value)
             throw new ArgumentException("Expected at least two outputs and a fixed vector dimension.");
         return row.ToArray();
     }
 
+    private static List<Decimal[]> CollectRows(IEnumerable<IReadOnlyList<Decimal>> samples, DCCSimulationLimits? limits)
+    {
+        var rows = new List<Decimal[]>();
+        foreach (var row in DCCSimulationLimits.Samples(samples, limits, 2))
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            DCCSimulationLimits.Check(rows.Count + 1, limits, row.Count);
+            rows.Add(Snapshot(row, rows.Count == 0 ? null : rows[0].Length));
+        }
+        return rows;
+    }
+
     /// <summary>Summarize paired rows without modifying the input.</summary>
     public static DCCMonteCarloJointResult SummarizeMany(IEnumerable<IReadOnlyList<Decimal>> samples,
                                                         Decimal probability = 0.95m,
-                                                        DSIRegionKind region = DSIRegionKind.Ellipsoidal)
+                                                        DSIRegionKind region = DSIRegionKind.Ellipsoidal,
+                                                        DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         CheckRegion(probability, region);
-        var rows = new List<Decimal[]>();
-        foreach (var row in samples) rows.Add(Snapshot(row, rows.Count == 0 ? null : rows[0].Length));
+        var rows = CollectRows(samples, limits);
         return JointSummary(rows, probability, region);
     }
 
     /// <summary>Draw every output together on one shared stream, once per trial.</summary>
     public static DCCMonteCarloJointResult PropagateMany(Func<DCCMonteCarloSampler, IReadOnlyList<Decimal>> model,
                                                         Int32 trials, UInt64 seed, Decimal probability = 0.95m,
-                                                        DSIRegionKind region = DSIRegionKind.Ellipsoidal)
+                                                        DSIRegionKind region = DSIRegionKind.Ellipsoidal,
+                                                        DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentOutOfRangeException.ThrowIfLessThan(trials, 2);
         CheckRegion(probability, region);
         var random = new DCCMonteCarloSampler(seed);
-        var rows = new List<Decimal[]>(trials);
-        for (var i = 0; i < trials; i++) rows.Add(Snapshot(model(random), i == 0 ? null : rows[0].Length));
+        DCCSimulationLimits.Check(trials, limits, 2);
+        var first = model(random);
+        ArgumentNullException.ThrowIfNull(first);
+        DCCSimulationLimits.Check(trials, limits, first.Count);
+        var rows = new List<Decimal[]>(trials) { Snapshot(first, null) };
+        for (var i = 1; i < trials; i++) rows.Add(Snapshot(model(random), rows[0].Length));
         return JointSummary(rows, probability, region);
     }
 
@@ -117,13 +135,12 @@ public static partial class DCCMonteCarlo
     /// Ties use the first observed cell. Constant coordinates use bin zero.
     /// </summary>
     public static DCCMonteCarloGrid SmallestRegion(IEnumerable<IReadOnlyList<Decimal>> samples, Int32 bins,
-                                                  Decimal probability = 0.95m)
+                                                  Decimal probability = 0.95m, DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentOutOfRangeException.ThrowIfLessThan(bins, 2);
         CheckRegion(probability, DSIRegionKind.Rectangular);
-        var rows = new List<Decimal[]>();
-        foreach (var row in samples) rows.Add(Snapshot(row, rows.Count == 0 ? null : rows[0].Length));
+        var rows = CollectRows(samples, limits);
         if (rows.Count < 2) throw new ArgumentException("Expected at least two vector trials.", nameof(samples));
         var n = rows[0].Length;
         var min = Enumerable.Range(0, n).Select(i => rows.Min(row => row[i])).ToArray();
@@ -315,7 +332,8 @@ public static partial class DCCMonteCarlo
     public static DCCMonteCarloJointAdaptiveResult AdaptiveMany(Func<DCCMonteCarloSampler, IReadOnlyList<Decimal>> model,
                                                                Int32 maxBatches, UInt64 seed, Int32 significantDigits = 2,
                                                                Decimal probability = 0.95m,
-                                                               DSIRegionKind region = DSIRegionKind.Ellipsoidal)
+                                                               DSIRegionKind region = DSIRegionKind.Ellipsoidal,
+                                                               DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBatches, 11);
@@ -325,6 +343,8 @@ public static partial class DCCMonteCarlo
         var tail = Scale - DCCGum.Scaled(probability);
         var size = BigInteger.Max(10000, (100 * Scale + tail - 1) / tail);
         if (size * maxBatches > Int32.MaxValue) throw new ArgumentOutOfRangeException(nameof(maxBatches));
+        var budget = (Int32) (size * maxBatches);
+        DCCSimulationLimits.Check(budget, limits, 2);
         var random = new DCCMonteCarloSampler(seed);
         var rows = new List<Decimal[]>();
         Moments[]? stats = null;
@@ -332,7 +352,12 @@ public static partial class DCCMonteCarlo
         {
             var start = rows.Count;
             for (var i = 0; i < (Int32) size; i++)
-                rows.Add(Snapshot(model(random), rows.Count == 0 ? null : rows[0].Length));
+            {
+                var row = model(random);
+                ArgumentNullException.ThrowIfNull(row);
+                if (rows.Count == 0) DCCSimulationLimits.Check(budget, limits, row.Count);
+                rows.Add(Snapshot(row, rows.Count == 0 ? null : rows[0].Length));
+            }
             var batch = JointSummary(rows.GetRange(start, (Int32) size), probability, region);
             var n = batch.Estimates.Count;
             stats ??= Enumerable.Range(0, 2 * n + 2).Select(_ => new Moments()).ToArray();

@@ -107,6 +107,7 @@ public sealed partial class DCCGum
         ArgumentNullException.ThrowIfNull(standardUncertainties);
         ArgumentNullException.ThrowIfNull(correlations);
         var n = standardUncertainties.Count;
+        DCCSimulationLimits.Dimension(n);
         if (n == 0 || standardUncertainties.Any(x => x < 0) || correlations.Count != n ||
             correlations.Any(row => row is null || row.Count != n))
             throw new ArgumentException("Expected non-negative standard uncertainties and a matching square matrix.");
@@ -129,6 +130,7 @@ public sealed partial class DCCGum
     internal BigInteger[,] Moments(IReadOnlyList<IReadOnlyList<Decimal>> jacobian, Decimal coverageFactor)
     {
         ArgumentNullException.ThrowIfNull(jacobian);
+        DCCSimulationLimits.Dimension(jacobian.Count);
         var n = matrix.GetLength(0);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(coverageFactor, 0m);
         if (jacobian.Count == 0 || jacobian.Any(row => row is null || row.Count != n))

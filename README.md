@@ -129,6 +129,52 @@ Malformed XML, DTDs and foreign roots raise `XmlException`. Run `DCCSchema.Valid
 separately for structure and datatypes. A Schematron verdict alone cannot
 establish XSD validity, signature validity or PTB certification.
 
+### Bound document and simulation work
+
+The defaults apply automatically. Pass a `DCCResourceLimits` instance to
+tighten individual limits for parsing or for the verification overloads
+with explicit XSD and Schematron switches. The limits are inclusive.
+
+```csharp
+var limits = new DCCResourceLimits {
+    MaxInputBytes = 2 * 1024 * 1024, MaxXmlDepth = 48,
+    MaxItems = 100_000, MaxSignatures = 4, MaxKeyAttempts = 16
+};
+var dcc = DigitalCalibrationCertificate.ParseAuto(data, limits: limits);
+var result = DCCMcborSignature.Verify(data, trustedKeys: keys,
+    validateSchema: true, validateSchematron: true, limits: limits);
+var estimate = DCCMonteCarlo.Propagate(model, trials: 10_000, seed: 42,
+    limits: new DCCSimulationLimits(MaxTrials: 10_000, MaxValues: 10_000));
+```
+
+| Scope | Defaults |
+| --- | --- |
+| XML | 16,777,216 UTF-16 code units, depth 128 including the root, 250,000 elements, 128 attributes per element including namespace declarations |
+| Binary | 32 MiB input, depth 64 including tags with root at zero, 1,000,000 items per object, 16 MiB per string, 1,000,000 array items or map pairs within the total item budget |
+| Signatures | 32 per signature list and 256 candidate attempts per verification |
+| Metrology | Dimension 64, 4,096 characters per decimal or Schematron year, 1,000,000 calibration points |
+| Simulation | 1,000,000 observations or model calls and 2,000,000 scalar values across all coordinates, including both sides of paired samples |
+
+The decoder checks definite lengths before allocating CBOR collections.
+Each protected header and inner payload has a separate decoder budget.
+Embedded XML signatures use XML limits per fragment. For existing XML
+and CBOR trees, structural checks apply. Source lengths require the original
+string or bytes. The asynchronous document loaders stop after at most one
+byte beyond the configured byte limit. A stream loader also respects its
+cancellation token.
+
+Parsing and calculations can throw `DCCLimitException`. Its `Code` matches
+the DCC.TS categories `ERR_XML_LIMIT_EXCEEDED`, `ERR_MCBOR_LIMIT_EXCEEDED`,
+`ERR_SIGNATURE_LIMIT_EXCEEDED` and `ERR_METROLOGY_LIMIT_EXCEEDED`.
+Inspect `LimitCode` on verification results and `Errors` on XSD validation
+results. A limit failure prevents strict acceptance.
+
+Use `DCCSimulationLimits` to configure the trial and value counts. Adaptive
+runs reserve all requested batches before execution. A joint model may be
+called once to learn its output width. Streaming samples of unknown length
+require one extra read to detect excess data. The caller remains responsible
+for time and memory consumed inside a model callback.
+
 ### Check a covariance matrix
 
 ```csharp

@@ -381,6 +381,7 @@ public sealed record DCCMetrologyProjection
     /// </summary>
     public static DCCMetrologyProjection FromCBOR(CBORValue cbor)
     {
+        DCCResourceLimits.Default.CheckTree(cbor);
         if (cbor.Kind != CBORValueKind.Map)
             throw new FormatException($"Expected a top-level CBOR map for DCCMetrologyProjection, but found '{cbor.Kind}'.");
 
@@ -410,6 +411,7 @@ public sealed record DCCMetrologyProjection
     public static DCCMetrologyProjection DecodeFromMcbor(ReadOnlySpan<Byte> mcborBytes,
                                                          Boolean            requireDeterministic = false)
     {
+        DCCResourceLimits.Default.CheckCbor(mcborBytes);
         var cbor = CBORValue.Parse(mcborBytes, new CBORReaderOptions
         {
             DuplicateKeyPolicy   = CBORDuplicateKeyPolicy.Error,

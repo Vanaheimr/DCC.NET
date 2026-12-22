@@ -58,8 +58,10 @@ internal static class DSIXmlFormatting
     internal static Boolean TryParseDecimal(String? text, out Decimal value)
     {
         value = default;
-        return !String.IsNullOrWhiteSpace(text) &&
-               Decimal.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        if (String.IsNullOrWhiteSpace(text)) return false;
+        var token = text.Trim();
+        DCCSimulationLimits.NumericToken(token);
+        return Decimal.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
     internal static Boolean TryParseOptionalProbability(String? text, out Double? probability)

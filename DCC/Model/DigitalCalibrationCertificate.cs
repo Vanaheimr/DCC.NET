@@ -423,10 +423,11 @@ public sealed partial record DigitalCalibrationCertificate
     /// <summary>
     /// Parses a <see cref="DigitalCalibrationCertificate"/> from a raw XML string.
     /// </summary>
-    public static DigitalCalibrationCertificate Parse(String xml, Boolean validateSchema = true)
+    public static DigitalCalibrationCertificate Parse(String xml, Boolean validateSchema = true, DCCResourceLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(xml);
 
+        (limits ?? DCCResourceLimits.Default).CheckXml(xml);
         using var sr = new StringReader(xml);
         using var xr = XmlReader.Create(sr, new XmlReaderSettings
         {
@@ -441,13 +442,25 @@ public sealed partial record DigitalCalibrationCertificate
     /// <summary>
     /// Asynchronously loads and parses a <see cref="DigitalCalibrationCertificate"/> from a stream.
     /// </summary>
+    public static Task<DigitalCalibrationCertificate> LoadAsync(Stream            source,
+                                                                Boolean           validateSchema    = true,
+                                                                CancellationToken cancellationToken = default)
+        => LoadAsync(source, DCCResourceLimits.Default, validateSchema, cancellationToken);
+
+    /// <summary>Read a bounded input stream with explicit document limits.</summary>
     public static async Task<DigitalCalibrationCertificate> LoadAsync(Stream            source,
+                                                                      DCCResourceLimits limits,
                                                                       Boolean           validateSchema    = true,
                                                                       CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-
-        using var xr = XmlReader.Create(source, new XmlReaderSettings
+        ArgumentNullException.ThrowIfNull(limits);
+        var bytes = await limits.ReadAsync(source, cancellationToken).ConfigureAwait(false);
+        using var input = new MemoryStream(bytes);
+        using (var probe = XmlReader.Create(input, limits.XmlSettings()))
+            limits.CheckXml(probe);
+        input.Position = 0;
+        using var xr = XmlReader.Create(input, new XmlReaderSettings
         {
             Async         = true,
             DtdProcessing = DtdProcessing.Prohibit,
@@ -469,6 +482,8 @@ public sealed partial record DigitalCalibrationCertificate
         if (document?.Root is not { } root || root.Name != DCCSchema.RootElementName)
             return false;
 
+        try { DCCResourceLimits.Default.CheckXml(document); }
+        catch (DCCLimitException) { return false; }
         if (validateSchema && !DCCSchema.Validate(document).IsValid)
             return false;
 

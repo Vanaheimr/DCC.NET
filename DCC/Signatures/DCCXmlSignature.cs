@@ -897,13 +897,14 @@ public static class DCCXmlSignature
                                                         IEnumerable<DCCVerificationKey>? trustedKeys,
                                                         Boolean                          validateSchema,
                                                         Boolean                          validateSchematron,
-                                                        DCCSignaturePolicy               policy = DCCSignaturePolicy.RequireAllPresentValid)
+                                                        DCCSignaturePolicy               policy = DCCSignaturePolicy.RequireAllPresentValid,
+                                                        DCCResourceLimits? limits = null)
         => VerifyCore(signedXmlText, trustedKeys, validateSchema, policy,
                       new(CompositeMLDsa.ImportSubjectPublicKeyInfo,
                           SlhDsa.ImportSubjectPublicKeyInfo,
                           DCCHashSlhDsaKey.ImportSubjectPublicKeyInfo,
                           DCCHashMLDsaKey.ImportSubjectPublicKeyInfo,
-                          EdDsaImporter), validateSchematron);
+                          EdDsaImporter), validateSchematron, limits);
 
     // DCC.Portable registers this importer on first use, just as for mCBOR-DCC.
     internal static Func<ReadOnlyMemory<Byte>, DCCEdDsaKey>? EdDsaImporter { get; set; }
@@ -920,19 +921,40 @@ public static class DCCXmlSignature
                                                               Boolean                          validateSchema,
                                                               DCCSignaturePolicy               policy,
                                                               EmbeddedKeyImporters             importers,
-                                                              Boolean                          validateSchematron = false)
+                                                              Boolean                          validateSchematron = false,
+                                                              DCCResourceLimits? limits = null)
+    {
+        try
+        {
+            return VerifyBounded(signedXmlText, trustedKeys, validateSchema, policy, importers, validateSchematron,
+                                 limits ?? DCCResourceLimits.Default);
+        }
+        catch (DCCLimitException ex)
+        {
+            return new DCCSignatureVerificationResult([], [], [ex.Message]) { Checks = new(LimitCode: ex.Code) };
+        }
+    }
+
+    private static DCCSignatureVerificationResult VerifyBounded(String                           signedXmlText,
+                                                                IEnumerable<DCCVerificationKey>? trustedKeys,
+                                                                Boolean                          validateSchema,
+                                                                DCCSignaturePolicy               policy,
+                                                                EmbeddedKeyImporters             importers,
+                                                                Boolean                          validateSchematron,
+                                                                DCCResourceLimits limits)
     {
         ArgumentNullException.ThrowIfNull(signedXmlText);
 
         var errors      = new List<String>();
         var subjects    = new List<String>();
         var sigInfos    = new List<DCCSingleSignatureInfo>();
-        var trustedList = trustedKeys?.ToArray();
+        var remaining = limits.KeyBudget();
+        var trustedList = trustedKeys?.Take(remaining + 1).ToArray();
 
         XmlDocument xmlDoc;
         try
         {
-            xmlDoc = LoadSecureXmlDocument(signedXmlText);
+            xmlDoc = LoadSecureXmlDocument(signedXmlText, limits);
         }
         catch (XmlException ex)
         {
@@ -956,7 +978,7 @@ public static class DCCXmlSignature
             if (sigNodes[i] is not XmlElement sigEl)
                 continue;
 
-            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importers);
+            var info = VerifySingleSignature(signedXmlText, sigEl, i, trustedList, nsMgr, importers, ref remaining);
             sigInfos.Add(info);
 
             if (!String.IsNullOrWhiteSpace(info.SignerSubject))
@@ -987,6 +1009,8 @@ public static class DCCXmlSignature
         if (docForDigest.DocumentElement is null)
             throw new ArgumentException("The XML document does not have a root element.", nameof(rawXmlText));
 
+        var current = docForDigest.DocumentElement.SelectNodes("ds:Signature", CreateNamespaceManager(docForDigest));
+        DCCResourceLimits.Default.Signatures((current?.Count ?? 0) + 1);
         if (useMultiSignatureFilter)
             RemoveAllRootSignatures(docForDigest);
 
@@ -1008,7 +1032,9 @@ public static class DCCXmlSignature
         var signatureBytes      = ComputeRawSignature(credential, sigAlgUri, canonicalSignedInfo);
         sigValueEl.InnerText    = Convert.ToBase64String(signatureBytes);
 
-        return SerializeExactUtf8(targetDoc);
+        var output = SerializeExactUtf8(targetDoc);
+        DCCResourceLimits.Default.CheckXml(output);
+        return output;
     }
 
     private static DCCSingleSignatureInfo VerifySingleSignature(String               fullSignedXmlText,
@@ -1016,7 +1042,7 @@ public static class DCCXmlSignature
                                                                 Int32                sigIndex,
                                                                 DCCVerificationKey[]? trustedKeys,
                                                                 XmlNamespaceManager  nsMgr,
-                                                                EmbeddedKeyImporters importers)
+                                                                EmbeddedKeyImporters importers, ref Int32 remaining)
     {
         var sigId     = sigEl.GetAttribute("Id");
         if (String.IsNullOrWhiteSpace(sigId)) sigId = null;
@@ -1118,6 +1144,7 @@ public static class DCCXmlSignature
                     var attempted = false;
                     for (var i = 0; i < trustedKeys.Length; i++)
                     {
+                        DCCResourceLimits.Attempt(ref remaining);
                         var valid = VerifyRawSignatureWithKey(trustedKeys[i], sigAlgUri, canonicalSignedInfo, signatureBytes);
                         attempted |= valid.HasValue;
                         if (valid != true) continue;
@@ -1131,6 +1158,7 @@ public static class DCCXmlSignature
                 }
                 else if (embeddedCert is not null)
                 {
+                    DCCResourceLimits.Attempt(ref remaining);
                     using var certVk = DCCVerificationKey.FromCertificate(embeddedCert);
                     sigOk = VerifyRawSignatureWithKey(certVk, sigAlgUri, canonicalSignedInfo, signatureBytes) == true;
                 }
@@ -1138,6 +1166,7 @@ public static class DCCXmlSignature
                 {
                     using (embeddedVk)
                     {
+                        DCCResourceLimits.Attempt(ref remaining);
                         sigOk = VerifyRawSignatureWithKey(embeddedVk, sigAlgUri, canonicalSignedInfo, signatureBytes) == true;
                     }
                 }
@@ -1690,8 +1719,9 @@ public static class DCCXmlSignature
         return nsMgr;
     }
 
-    private static XmlDocument LoadSecureXmlDocument(String xmlText)
+    private static XmlDocument LoadSecureXmlDocument(String xmlText, DCCResourceLimits? limits = null)
     {
+        (limits ?? DCCResourceLimits.Default).CheckXml(xmlText);
         var xmlDoc = new XmlDocument
         {
             PreserveWhitespace = true,

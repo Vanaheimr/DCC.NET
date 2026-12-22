@@ -135,6 +135,9 @@ public static class DCCSchema
         var errors   = new List<String>();
         var warnings = new List<String>();
 
+        try { DCCResourceLimits.Default.CheckXml(document); }
+        catch (DCCLimitException ex) { return new DCCValidationResult([ex.Message], []); }
+
         if (document.Root is null)
         {
             errors.Add("The XML document does not contain a root element.");
@@ -172,6 +175,9 @@ public static class DCCSchema
         var errors   = new List<String>();
         var warnings = new List<String>();
         var settings = CreateValidatingReaderSettings(errors, warnings);
+        var limits = DCCResourceLimits.Default;
+        settings.MaxCharactersInDocument = limits.MaxInputLength;
+        Int32 elements = 0, signatures = 0;
 
         try
         {
@@ -180,6 +186,7 @@ public static class DCCSchema
 
             while (reader.Read())
             {
+                limits.CheckNode(reader, ref elements, ref signatures);
                 if (!sawRoot && reader.NodeType == XmlNodeType.Element)
                 {
                     sawRoot = true;
@@ -193,6 +200,7 @@ public static class DCCSchema
             if (!sawRoot)
                 errors.Add("The XML stream does not contain a root element.");
         }
+        catch (DCCLimitException ex) { errors.Add(ex.Message); }
         catch (XmlException ex)
         {
             errors.Add($"XML syntax error at line {ex.LineNumber}, position {ex.LinePosition}: {ex.Message}");
@@ -216,6 +224,9 @@ public static class DCCSchema
         var errors   = new List<String>();
         var warnings = new List<String>();
         var settings = CreateValidatingReaderSettings(errors, warnings);
+        var limits = DCCResourceLimits.Default;
+        settings.MaxCharactersInDocument = limits.MaxInputLength;
+        Int32 elements = 0, signatures = 0;
         settings.Async = true;
 
         try
@@ -227,6 +238,7 @@ public static class DCCSchema
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                limits.CheckNode(reader, ref elements, ref signatures);
                 if (!sawRoot && reader.NodeType == XmlNodeType.Element)
                 {
                     sawRoot = true;
@@ -240,6 +252,7 @@ public static class DCCSchema
             if (!sawRoot)
                 errors.Add("The XML stream does not contain a root element.");
         }
+        catch (DCCLimitException ex) { errors.Add(ex.Message); }
         catch (XmlException ex)
         {
             errors.Add($"XML syntax error at line {ex.LineNumber}, position {ex.LinePosition}: {ex.Message}");

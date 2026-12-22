@@ -43,11 +43,12 @@ public sealed partial class DCCGum
                                                                Func<DCCMonteCarloSampler, Decimal> model,
                                                                Decimal probability, Int32 maxBatches, UInt64 seed,
                                                                Int32 significantDigits = 2,
-                                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric)
+                                                               DCCMonteCarloInterval interval = DCCMonteCarloInterval.Symmetric,
+                                                               DCCSimulationLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(gumResult);
         var run = DCCMonteCarlo.AdaptiveCore(model, maxBatches, seed, significantDigits, probability, interval,
-                                              forValidation: true);
+                                              forValidation: true, limits);
         var mc = run.Result;
         var comparison = Compare(estimate, gumResult.ExpandedUncertainty, mc.Lower, mc.Upper,
                                  mc.StandardUncertainty, significantDigits);

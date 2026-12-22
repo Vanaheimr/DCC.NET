@@ -104,7 +104,7 @@ public static partial class DCCSchematron
 
     private static void Matrix(XElement el, Action<String> report)
     {
-        var columns = el.Elements().Select(c => Column(c).ToArray()).ToArray();
+        var columns = DCCSimulationLimits.Axis(el.Elements()).Select(c => DCCSimulationLimits.Axis(Column(c)).ToArray()).ToArray();
         var n = columns.Length;
         var owner = el.Ancestors().FirstOrDefault(e => e.Name.Namespace == S &&
             e.Name.LocalName is "complex" or "realList" or "realListXMLList");

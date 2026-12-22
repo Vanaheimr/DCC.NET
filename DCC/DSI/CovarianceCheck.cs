@@ -15,6 +15,7 @@ internal readonly partial record struct DSIExactDecimal(BigInteger N, BigInteger
     {
         if (String.IsNullOrEmpty(value))
             return null;
+        DCCSimulationLimits.NumericToken(value);
         var parts = value.Split(['e', 'E']);
         if (parts.Length > 2 || !DecimalPattern().IsMatch(parts[0]))
             return null;

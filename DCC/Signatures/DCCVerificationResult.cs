@@ -42,6 +42,9 @@ public abstract record DCCVerificationResult
 {
     internal DCCChecks Checks { get; init; } = new();
 
+    /// <summary>Machine-readable resource limit diagnostic, if a check could not complete.</summary>
+    public String? LimitCode => Checks.LimitCode;
+
     /// <summary>All requested checks succeeded. An embedded key can satisfy this compatibility verdict.</summary>
     public abstract Boolean AllValid { get; }
 
@@ -84,13 +87,24 @@ internal sealed record DCCChecks(DCCIntegrity         Integrity    = DCCIntegrit
                                  DCCKeyTrust          KeyTrust     = DCCKeyTrust.NotEstablished,
                                  DCCCheckStatus       PolicyStatus = DCCCheckStatus.NotChecked,
                                  DCCValidationResult? Validation   = null,
-                                 DCCSchematronResult? Profile      = null)
+                                 DCCSchematronResult? Profile      = null,
+                                 String?              LimitCode    = null)
 {
     internal static DCCChecks Evaluate(IEnumerable<(DCCCheckStatus Status, DCCSignatureFamily Family)> signatures,
                                        Boolean trusted, DCCSignaturePolicy policy, List<String> errors,
                                        DCCValidationResult? validation, Func<DCCSchematronResult>? validateProfile)
     {
-        var profile = validation?.IsValid == true ? validateProfile?.Invoke() : null;
+        DCCSchematronResult? profile = null;
+        String? limitCode = null;
+        if (validation?.IsValid == true && validateProfile is not null)
+        {
+            try { profile = validateProfile(); }
+            catch (DCCLimitException ex)
+            {
+                limitCode = ex.Code;
+                errors.Add(ex.Message);
+            }
+        }
         if (validation is not null)
             errors.AddRange(validation.Errors);
         if (profile is not null)
@@ -101,7 +115,7 @@ internal sealed record DCCChecks(DCCIntegrity         Integrity    = DCCIntegrit
                         entries.Any(s => s.Status == DCCCheckStatus.Invalid) ? DCCIntegrity.Invalid :
                         entries.All(s => s.Status == DCCCheckStatus.Valid) ? DCCIntegrity.Valid : DCCIntegrity.NotChecked;
         if (integrity != DCCIntegrity.Valid)
-            return new(integrity, Validation: validation, Profile: profile);
+            return new(integrity, Validation: validation, Profile: profile, LimitCode: limitCode);
 
         var composite = entries.Any(s => s.Family == DCCSignatureFamily.HybridComposite);
         var pq        = entries.Any(s => s.Family == DCCSignatureFamily.PostQuantum);
@@ -116,6 +130,6 @@ internal sealed record DCCChecks(DCCIntegrity         Integrity    = DCCIntegrit
             errors.Add($"Signature policy {policy} failed.");
 
         return new(integrity, trusted ? DCCKeyTrust.Trusted : DCCKeyTrust.Untrusted,
-                   satisfied ? DCCCheckStatus.Valid : DCCCheckStatus.Invalid, validation, profile);
+                   satisfied ? DCCCheckStatus.Valid : DCCCheckStatus.Invalid, validation, profile, limitCode);
     }
 }

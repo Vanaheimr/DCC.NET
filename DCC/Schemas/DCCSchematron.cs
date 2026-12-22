@@ -54,6 +54,7 @@ public static partial class DCCSchematron
 
     private static XDocument ReadXml(String xml)
     {
+        DCCResourceLimits.Default.CheckXml(xml);
         using var input = new StringReader(xml);
         using var reader = XmlReader.Create(input, new XmlReaderSettings
         {
@@ -126,6 +127,7 @@ public static partial class DCCSchematron
         if (document.DocumentType is not null || document.Root is not { } root || root.Name != DCCSchema.RootElementName)
             throw new XmlException("Expected a DCC digitalCalibrationCertificate root without a DTD.");
 
+        DCCResourceLimits.Default.CheckXml(document);
         var profile = Catalog.Value;
         var findings = new List<DCCSchematronFinding>();
         var ids = new HashSet<String>(StringComparer.Ordinal);
@@ -384,6 +386,7 @@ public static partial class DCCSchematron
             return null;
         Int32 Part(Int32 i) => match.Groups[i].Success ? Int32.Parse(match.Groups[i].Value, CultureInfo.InvariantCulture) : 0;
         var month = Part(2);
+        DCCSimulationLimits.NumericToken(match.Groups[1].Value);
         var year = BigInteger.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) - (month < 3 ? 1 : 0);
         var era = (year.Sign < 0 ? year - 399 : year) / 400;
         var y = year - era * 400;
