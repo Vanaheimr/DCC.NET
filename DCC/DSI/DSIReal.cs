@@ -59,7 +59,7 @@ public sealed record DSIReal(
             el.Add(new XElement(si + "dateTime", DSIXmlFormatting.FormatDateTime(DateTime.Value)));
 
         if (Uncertainty is not null)
-            el.Add(Uncertainty.ToContainerElement("measurementUncertaintyUnivariate"));
+            el.Add(Uncertainty.IsLegacy ? Uncertainty.ToChoiceElement() : Uncertainty.ToContainerElement());
 
         return el;
     }
@@ -221,8 +221,13 @@ public sealed record DSIReal(
         }
 
         var uncertainty = inheritedListUncertainty;
-        if (element.Element(si + "measurementUncertaintyUnivariate") is { } muEl)
+        var choices = element.Elements().Where(e => e.Name == si + "measurementUncertaintyUnivariate" ||
+                                                   e.Name == si + "expandedUnc" || e.Name == si + "coverageInterval").ToArray();
+        if (choices.Length > 1)
+            return false;
+        if (choices.Length == 1)
         {
+            var muEl = (choices[0].Name == si + "measurementUncertaintyUnivariate" ? choices[0] : element);
             if (!DSIUnivariateUncertainty.TryParseContainer(muEl, out var parsedMu))
                 return false;
 

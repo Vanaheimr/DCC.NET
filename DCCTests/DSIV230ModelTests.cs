@@ -7,6 +7,54 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests;
 public sealed class DSIV230ModelTests
 {
     [Test]
+    public void PreservesLegacyScalarUncertainty()
+    {
+        var si = DCCSchema.SINamespace;
+        var xml = XElement.Parse($"""
+            <real xmlns="{si}">
+              <value>10</value><unit>\volt</unit>
+              <expandedUnc>
+                <uncertainty>0.100</uncertainty><coverageFactor>2</coverageFactor>
+                <coverageProbability>0.95</coverageProbability>
+              </expandedUnc>
+            </real>
+            """);
+        var real = (DSIReal) DSIQuantity.Parse(xml);
+        Assert.That(real.Uncertainty is DSIExpandedMU { IsLegacy: true, ValueExpandedMU: 0.100m, CoverageFactor: 2m, CoverageProbability: 0.95 }, Is.True);
+        Assert.That(real.ToXml().Element(si + "expandedUnc")?.Element(si + "uncertainty")?.Value, Is.EqualTo("0.100"));
+    }
+
+    [Test]
+    public void BroadcastsEachIntervalColumnIndependently()
+    {
+        var si = DCCSchema.SINamespace;
+        var xml = XElement.Parse($"""
+            <realListXMLList xmlns="{si}">
+              <valueXMLList>1 2 3</valueXMLList><unitXMLList>\volt</unitXMLList>
+              <measurementUncertaintyUnivariateXMLList>
+                <coverageIntervalMUXMLList>
+                  <valueStandardMUXMLList>0.100</valueStandardMUXMLList>
+                  <intervalMinXMLList>0.9 1.9 2.9</intervalMinXMLList>
+                  <intervalMaxXMLList>1.1 2.1 3.1</intervalMaxXMLList>
+                  <coverageProbabilityXMLList>0.95</coverageProbabilityXMLList>
+                  <distributionXMLList>normal</distributionXMLList>
+                  <distrParameter1XMLList>0.01 0.020 0.03</distrParameter1XMLList>
+                  <distrParameter2XMLList>0.400</distrParameter2XMLList>
+                  <degreesOfFreedomXMLList>10 INF 12</degreesOfFreedomXMLList>
+                </coverageIntervalMUXMLList>
+              </measurementUncertaintyUnivariateXMLList>
+            </realListXMLList>
+            """);
+        var list = (DSIRealListXmlList) DSIQuantity.Parse(xml);
+        Assert.That(list.UnivariateUncertainties, Has.Count.EqualTo(3));
+        Assert.That(list.UnivariateUncertainties![1], Is.EqualTo(
+            new DSICoverageIntervalMU(0.100m, 1.9m, 2.1m, 0.95, "normal", 0.020m, 0.400m, Double.PositiveInfinity)));
+        Assert.That(list.ToXml().Descendants(si + "distrParameter1XMLList").Single().Value, Is.EqualTo("0.01 0.020 0.03"));
+        xml.Descendants(si + "distrParameter1XMLList").Single().Value = "0.01 0.02";
+        Assert.That(DSIRealListXmlList.TryParse(xml, out _), Is.False);
+    }
+
+    [Test]
     public void ChecksFullCovarianceExactlyWithoutChangingEntries()
     {
         static DSICovarianceMatrix Matrix(params Decimal[][] columns)

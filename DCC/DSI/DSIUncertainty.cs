@@ -75,6 +75,9 @@ public sealed record DSICorrelations
 /// </summary>
 public abstract record DSIUnivariateUncertainty
 {
+    /// <summary>Preserves the deprecated D-SI expandedUnc or coverageInterval spelling on round-trip.</summary>
+    public Boolean IsLegacy { get; internal init; }
+
     /// <summary>
     /// Serializes the inner uncertainty element (<c>si:standardMU</c>, <c>si:expandedMU</c>,
     /// <c>si:coverageIntervalMU</c>, or <c>si:dependenciesMU</c>).
@@ -139,7 +142,7 @@ public abstract record DSIUnivariateUncertainty
 
         var si = DCCSchema.SINamespace;
 
-        if (container.Element(si + "expandedMU") is { } expanded)
+        if ((container.Element(si + "expandedMU") ?? container.Element(si + "expandedUnc")) is { } expanded)
         {
             if (DSIExpandedMU.TryParse(expanded, out var parsedExpanded))
             {
@@ -159,7 +162,7 @@ public abstract record DSIUnivariateUncertainty
             return false;
         }
 
-        if (container.Element(si + "coverageIntervalMU") is { } interval)
+        if ((container.Element(si + "coverageIntervalMU") ?? container.Element(si + "coverageInterval")) is { } interval)
         {
             if (DSICoverageIntervalMU.TryParse(interval, out var parsedInterval))
             {
@@ -322,8 +325,8 @@ public sealed record DSIExpandedMU(
 
         var si = DCCSchema.SINamespace;
         var el = new XElement(
-            si + "expandedMU",
-            new XElement(si + "valueExpandedMU",     DSIXmlFormatting.FormatDecimal(ValueExpandedMU)),
+            si + (IsLegacy ? "expandedUnc" : "expandedMU"),
+            new XElement(si + (IsLegacy ? "uncertainty" : "valueExpandedMU"),     DSIXmlFormatting.FormatDecimal(ValueExpandedMU)),
             new XElement(si + "coverageFactor",      DSIXmlFormatting.FormatDecimal(CoverageFactor)),
             new XElement(si + "coverageProbability", DSIXmlFormatting.FormatProbability(CoverageProbability)));
 
@@ -352,7 +355,8 @@ public sealed record DSIExpandedMU(
         result = null;
         var si = DCCSchema.SINamespace;
 
-        if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + "valueExpandedMU")?.Value, out var uVal) || uVal < 0m)
+        var legacy = element.Name == si + "expandedUnc";
+        if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + (legacy ? "uncertainty" : "valueExpandedMU"))?.Value, out var uVal) || uVal < 0m)
             return false;
 
         if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + "coverageFactor")?.Value, out var kVal) || kVal < 1m)
@@ -379,7 +383,7 @@ public sealed record DSIExpandedMU(
             p1,
             p2,
             dof,
-            corr);
+            corr) { IsLegacy = legacy };
         return true;
     }
 }
@@ -407,8 +411,8 @@ public sealed record DSICoverageIntervalMU(
 
         var si = DCCSchema.SINamespace;
         var el = new XElement(
-            si + "coverageIntervalMU",
-            new XElement(si + "valueStandardMU",     DSIXmlFormatting.FormatDecimal(ValueStandardMU)),
+            si + (IsLegacy ? "coverageInterval" : "coverageIntervalMU"),
+            new XElement(si + (IsLegacy ? "standardUnc" : "valueStandardMU"),     DSIXmlFormatting.FormatDecimal(ValueStandardMU)),
             new XElement(si + "intervalMin",         DSIXmlFormatting.FormatDecimal(IntervalMin)),
             new XElement(si + "intervalMax",         DSIXmlFormatting.FormatDecimal(IntervalMax)),
             new XElement(si + "coverageProbability", DSIXmlFormatting.FormatProbability(CoverageProbability)));
@@ -441,7 +445,8 @@ public sealed record DSICoverageIntervalMU(
         result = null;
         var si = DCCSchema.SINamespace;
 
-        if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + "valueStandardMU")?.Value, out var uVal) || uVal < 0m)
+        var legacy = element.Name == si + "coverageInterval";
+        if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + (legacy ? "standardUnc" : "valueStandardMU"))?.Value, out var uVal) || uVal < 0m)
             return false;
 
         if (!DSIXmlFormatting.TryParseDecimal(element.Element(si + "intervalMin")?.Value, out var minVal) ||
@@ -472,7 +477,7 @@ public sealed record DSICoverageIntervalMU(
             p1,
             p2,
             dof,
-            corr);
+            corr) { IsLegacy = legacy };
         return true;
     }
 }

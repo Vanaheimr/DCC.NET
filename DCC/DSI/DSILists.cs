@@ -283,7 +283,7 @@ public sealed record DSIRealListXmlList : IDSIListMember
         if (UnivariateUncertainties is { Count: > 1 })
         {
             var firstType = UnivariateUncertainties[0].GetType();
-            if (UnivariateUncertainties.Any(u => u.GetType() != firstType))
+            if (UnivariateUncertainties.Any(u => u.GetType() != firstType || u.IsLegacy != UnivariateUncertainties[0].IsLegacy))
                 throw new ArgumentException("All entries in measurementUncertaintyUnivariateXMLList must share the same uncertainty model type.", nameof(univariateUncertainties));
         }
     }
@@ -492,8 +492,13 @@ public sealed record DSIRealListXmlList : IDSIListMember
         }
 
         IReadOnlyList<DSIUnivariateUncertainty>? univUncs = null;
-        if (element.Element(si + "measurementUncertaintyUnivariateXMLList") is { } uEl)
+        var choices = element.Elements().Where(e => e.Name == si + "measurementUncertaintyUnivariateXMLList" ||
+                                                   e.Name == si + "expandedUncXMLList" || e.Name == si + "coverageIntervalXMLList").ToArray();
+        if (choices.Length > 1)
+            return false;
+        if (choices.Length == 1)
         {
+            var uEl = choices[0];
             if (!TryParseUnivariateUncertaintyXmlList(uEl, vals.Length, out univUncs))
                 return false;
         }
@@ -529,8 +534,8 @@ public sealed record DSIRealListXmlList : IDSIListMember
             {
                 var items = list.Cast<DSIExpandedMU>().ToArray();
                 var exp   = new XElement(
-                    si + "expandedMUXMLList",
-                    new XElement(si + "valueExpandedMUXMLList",     DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.ValueExpandedMU)))),
+                    si + (list[0].IsLegacy ? "expandedUncXMLList" : "expandedMUXMLList"),
+                    new XElement(si + (list[0].IsLegacy ? "uncertaintyXMLList" : "valueExpandedMUXMLList"),     DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.ValueExpandedMU)))),
                     new XElement(si + "coverageFactorXMLList",      DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDecimal(x.CoverageFactor))))),
                     new XElement(si + "coverageProbabilityXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatProbability(x.CoverageProbability))))));
 
@@ -546,6 +551,8 @@ public sealed record DSIRealListXmlList : IDSIListMember
                 if (items.All(x => x.DegreesOfFreedom.HasValue))
                     exp.Add(new XElement(si + "degreesOfFreedomXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDegreesOfFreedom(x.DegreesOfFreedom!.Value))))));
 
+                if (list[0].IsLegacy)
+                    return exp;
                 container.Add(exp);
                 break;
             }
@@ -577,8 +584,8 @@ public sealed record DSIRealListXmlList : IDSIListMember
             {
                 var items = list.Cast<DSICoverageIntervalMU>().ToArray();
                 var ci    = new XElement(
-                    si + "coverageIntervalMUXMLList",
-                    new XElement(si + "valueStandardMUXMLList",     DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.ValueStandardMU)))),
+                    si + (list[0].IsLegacy ? "coverageIntervalXMLList" : "coverageIntervalMUXMLList"),
+                    new XElement(si + (list[0].IsLegacy ? "standardUncXMLList" : "valueStandardMUXMLList"),     DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.ValueStandardMU)))),
                     new XElement(si + "intervalMinXMLList",         DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.IntervalMin)))),
                     new XElement(si + "intervalMaxXMLList",         DSIXmlFormatting.JoinXmlList(items.Select(x => DSIXmlFormatting.FormatDecimal(x.IntervalMax)))),
                     new XElement(si + "coverageProbabilityXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatProbability(x.CoverageProbability))))));
@@ -595,6 +602,8 @@ public sealed record DSIRealListXmlList : IDSIListMember
                 if (items.All(x => x.DegreesOfFreedom.HasValue))
                     ci.Add(new XElement(si + "degreesOfFreedomXMLList", DSIXmlFormatting.JoinXmlList(CollapseIfUniform(items.Select(x => DSIXmlFormatting.FormatDegreesOfFreedom(x.DegreesOfFreedom!.Value))))));
 
+                if (list[0].IsLegacy)
+                    return ci;
                 container.Add(ci);
                 break;
             }
@@ -617,152 +626,90 @@ public sealed record DSIRealListXmlList : IDSIListMember
         result = null;
         var si = DCCSchema.SINamespace;
 
-        if (container.Element(si + "expandedMUXMLList") is { } exp)
+        var legacy = container.Name != si + "measurementUncertaintyUnivariateXMLList";
+        var choice = legacy ? container : container.Elements().FirstOrDefault();
+        if (choice is null || (!legacy && container.Elements().Skip(1).Any()))
+            return false;
+
+        var expanded = choice.Name == si + (legacy ? "expandedUncXMLList" : "expandedMUXMLList");
+        var interval = choice.Name == si + (legacy ? "coverageIntervalXMLList" : "coverageIntervalMUXMLList");
+        if (expanded || interval || choice.Name == si + "standardMUXMLList")
         {
-            if (!DSIXmlFormatting.TryParseDecimalList(exp.Element(si + "valueExpandedMUXMLList")?.Value, out var uVals) ||
-                (uVals.Length != 1 && uVals.Length != expectedCount))
+            // Each column may be shared or per measurement, independently of the magnitude.
+            var count = 1;
+            Boolean ValidLength(Int32 length)
             {
-                return false;
+                if (length == expectedCount)
+                    count = expectedCount;
+                return length == 1 || length == expectedCount;
             }
 
-            if (!DSIXmlFormatting.TryParseDecimalList(exp.Element(si + "coverageFactorXMLList")?.Value, out var kVals) ||
-                (kVals.Length != 1 && kVals.Length != uVals.Length && kVals.Length != expectedCount) ||
-                kVals.Any(k => k < 1m))
-            {
-                return false;
-            }
+            Boolean ReadDecimals(String name, out Decimal[] values)
+                => DSIXmlFormatting.TryParseDecimalList(choice.Element(si + name)?.Value, out values) &&
+                   ValidLength(values.Length);
 
-            var probTokens = DSIXmlFormatting.SplitXmlList(exp.Element(si + "coverageProbabilityXMLList")?.Value);
-            if (probTokens.Length != 1 && probTokens.Length != uVals.Length && probTokens.Length != expectedCount)
+            var magnitude = expanded ? (legacy ? "uncertaintyXMLList" : "valueExpandedMUXMLList")
+                                     : (legacy ? "standardUncXMLList" : "valueStandardMUXMLList");
+            if (!ReadDecimals(magnitude, out var u) || u.Any(value => value < 0m))
                 return false;
 
-            var probs = new Double?[probTokens.Length];
-            for (var i = 0; i < probTokens.Length; i++)
+            Decimal[] factors = [], mins = [], maxs = [];
+            if (expanded && (!ReadDecimals("coverageFactorXMLList", out factors) || factors.Any(k => k < 1m)))
+                return false;
+            if (interval && (!ReadDecimals("intervalMinXMLList", out mins) || !ReadDecimals("intervalMaxXMLList", out maxs)))
+                return false;
+
+            Double?[] probabilities = [];
+            if (expanded || interval)
             {
-                if (!DSIXmlFormatting.TryParseOptionalProbability(probTokens[i], out probs[i]))
+                var tokens = DSIXmlFormatting.SplitXmlList(choice.Element(si + "coverageProbabilityXMLList")?.Value);
+                if (!ValidLength(tokens.Length))
                     return false;
+                probabilities = new Double?[tokens.Length];
+                for (var i = 0; i < tokens.Length; i++)
+                    if (!DSIXmlFormatting.TryParseOptionalProbability(tokens[i], out probabilities[i]))
+                        return false;
             }
 
-            var distTokens = DSIXmlFormatting.SplitXmlList(exp.Element(si + "distributionXMLList")?.Value);
-            Decimal[]? p1s = null;
-            if (exp.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
+            var distribution = choice.Element(si + "distributionXMLList");
+            var names = DSIXmlFormatting.SplitXmlList(distribution?.Value);
+            if (distribution is not null && !ValidLength(names.Length))
                 return false;
-            Decimal[]? p2s = null;
-            if (exp.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
+
+            Decimal[] p1 = [], p2 = [];
+            if (choice.Element(si + "distrParameter1XMLList") is not null && (legacy || !ReadDecimals("distrParameter1XMLList", out p1)))
                 return false;
-            var dofTokens  = DSIXmlFormatting.SplitXmlList(exp.Element(si + "degreesOfFreedomXMLList")?.Value);
-            var dofs       = new Double?[dofTokens.Length];
-            for (var i = 0; i < dofTokens.Length; i++)
+            if (choice.Element(si + "distrParameter2XMLList") is not null && (legacy || !ReadDecimals("distrParameter2XMLList", out p2)))
+                return false;
+
+            Double?[] dofs = [];
+            if (choice.Element(si + "degreesOfFreedomXMLList") is { } degrees)
             {
-                if (!DSIXmlFormatting.TryParseOptionalDof(dofTokens[i], out dofs[i]))
+                var tokens = DSIXmlFormatting.SplitXmlList(degrees.Value);
+                if (legacy || !ValidLength(tokens.Length))
                     return false;
+                dofs = new Double?[tokens.Length];
+                for (var i = 0; i < tokens.Length; i++)
+                    if (!DSIXmlFormatting.TryParseOptionalDof(tokens[i], out dofs[i]) || dofs[i] < 1)
+                        return false;
             }
 
-            var targetLen = Math.Max(uVals.Length, Math.Max(kVals.Length, probTokens.Length));
-            var list      = new DSIUnivariateUncertainty[targetLen];
-            for (var i = 0; i < targetLen; i++)
+            var list = new DSIUnivariateUncertainty[count];
+            for (var i = 0; i < count; i++)
             {
-                list[i] = new DSIExpandedMU(
-                    ValueExpandedMU:        Pick(uVals, i),
-                    CoverageFactor:         Pick(kVals, i),
-                    CoverageProbability:    Pick(probs, i),
-                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
-                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
-                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
-                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
-            }
-
-            result = list;
-            return true;
-        }
-
-        if (container.Element(si + "standardMUXMLList") is { } std)
-        {
-            if (!DSIXmlFormatting.TryParseDecimalList(std.Element(si + "valueStandardMUXMLList")?.Value, out var uVals) ||
-                (uVals.Length != 1 && uVals.Length != expectedCount))
-            {
-                return false;
-            }
-
-            var distTokens = DSIXmlFormatting.SplitXmlList(std.Element(si + "distributionXMLList")?.Value);
-            Decimal[]? p1s = null;
-            if (std.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
-                return false;
-            Decimal[]? p2s = null;
-            if (std.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
-                return false;
-            var dofTokens  = DSIXmlFormatting.SplitXmlList(std.Element(si + "degreesOfFreedomXMLList")?.Value);
-            var dofs       = new Double?[dofTokens.Length];
-            for (var i = 0; i < dofTokens.Length; i++)
-            {
-                if (!DSIXmlFormatting.TryParseOptionalDof(dofTokens[i], out dofs[i]))
-                    return false;
-            }
-
-            var list = new DSIUnivariateUncertainty[uVals.Length];
-            for (var i = 0; i < uVals.Length; i++)
-            {
-                list[i] = new DSIStandardMU(
-                    ValueStandardMU:        uVals[i],
-                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
-                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
-                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
-                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
-            }
-
-            result = list;
-            return true;
-        }
-
-        if (container.Element(si + "coverageIntervalMUXMLList") is { } ci)
-        {
-            if (!DSIXmlFormatting.TryParseDecimalList(ci.Element(si + "valueStandardMUXMLList")?.Value, out var uVals) ||
-                !DSIXmlFormatting.TryParseDecimalList(ci.Element(si + "intervalMinXMLList")?.Value, out var mins)      ||
-                !DSIXmlFormatting.TryParseDecimalList(ci.Element(si + "intervalMaxXMLList")?.Value, out var maxs)      ||
-                uVals.Length != mins.Length || uVals.Length != maxs.Length ||
-                (uVals.Length != 1 && uVals.Length != expectedCount))
-            {
-                return false;
-            }
-
-            var probTokens = DSIXmlFormatting.SplitXmlList(ci.Element(si + "coverageProbabilityXMLList")?.Value);
-            if (probTokens.Length != 1 && probTokens.Length != uVals.Length)
-                return false;
-
-            var probs = new Double?[probTokens.Length];
-            for (var i = 0; i < probTokens.Length; i++)
-            {
-                if (!DSIXmlFormatting.TryParseOptionalProbability(probTokens[i], out probs[i]))
-                    return false;
-            }
-
-            var distTokens = DSIXmlFormatting.SplitXmlList(ci.Element(si + "distributionXMLList")?.Value);
-            Decimal[]? p1s = null;
-            if (ci.Element(si + "distrParameter1XMLList") is { } p1El && !DSIXmlFormatting.TryParseDecimalList(p1El.Value, out p1s))
-                return false;
-            Decimal[]? p2s = null;
-            if (ci.Element(si + "distrParameter2XMLList") is { } p2El && !DSIXmlFormatting.TryParseDecimalList(p2El.Value, out p2s))
-                return false;
-            var dofTokens  = DSIXmlFormatting.SplitXmlList(ci.Element(si + "degreesOfFreedomXMLList")?.Value);
-            var dofs       = new Double?[dofTokens.Length];
-            for (var i = 0; i < dofTokens.Length; i++)
-            {
-                if (!DSIXmlFormatting.TryParseOptionalDof(dofTokens[i], out dofs[i]))
-                    return false;
-            }
-
-            var list       = new DSIUnivariateUncertainty[uVals.Length];
-            for (var i = 0; i < uVals.Length; i++)
-            {
-                list[i] = new DSICoverageIntervalMU(
-                    ValueStandardMU:        uVals[i],
-                    IntervalMin:            mins[i],
-                    IntervalMax:            maxs[i],
-                    CoverageProbability:    Pick(probs, i),
-                    Distribution:           distTokens.Length > 0 ? Pick(distTokens, i) : null,
-                    DistributionParameter1: p1s is not null ? Pick(p1s, i) : null,
-                    DistributionParameter2: p2s is not null ? Pick(p2s, i) : null,
-                    DegreesOfFreedom:       dofs.Length > 0 ? Pick(dofs, i) : null);
+                var value = Pick(u, i);
+                var name = names.Length > 0 ? Pick(names, i) : null;
+                Decimal? parameter1 = p1.Length > 0 ? Pick(p1, i) : null;
+                Decimal? parameter2 = p2.Length > 0 ? Pick(p2, i) : null;
+                var dof = dofs.Length > 0 ? Pick(dofs, i) : null;
+                if (expanded)
+                    list[i] = new DSIExpandedMU(value, Pick(factors, i), Pick(probabilities, i),
+                                                name, parameter1, parameter2, dof) { IsLegacy = legacy };
+                else if (interval)
+                    list[i] = new DSICoverageIntervalMU(value, Pick(mins, i), Pick(maxs, i), Pick(probabilities, i),
+                                                        name, parameter1, parameter2, dof) { IsLegacy = legacy };
+                else
+                    list[i] = new DSIStandardMU(value, name, parameter1, parameter2, dof);
             }
 
             result = list;

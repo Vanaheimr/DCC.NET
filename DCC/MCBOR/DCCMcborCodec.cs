@@ -1346,7 +1346,7 @@ public static class DCCMcborCodec
             {
                 var entries = new List<KeyValuePair<CBORValue, CBORValue>>(9)
                 {
-                    new(CBORValue.FromText("kind"),            CBORValue.FromText("expandedMU")),
+                    new(CBORValue.FromText("kind"),            CBORValue.FromText(exp.IsLegacy ? "expandedUnc" : "expandedMU")),
                     new(CBORValue.FromText("valueExpandedMU"), EncodeDsiDecimal(exp.ValueExpandedMU)),
                     new(CBORValue.FromText("coverageFactor"),  EncodeDsiDecimal(exp.CoverageFactor))
                 };
@@ -1360,7 +1360,7 @@ public static class DCCMcborCodec
             {
                 var entries = new List<KeyValuePair<CBORValue, CBORValue>>(10)
                 {
-                    new(CBORValue.FromText("kind"),            CBORValue.FromText("coverageIntervalMU")),
+                    new(CBORValue.FromText("kind"),            CBORValue.FromText(ci.IsLegacy ? "coverageInterval" : "coverageIntervalMU")),
                     new(CBORValue.FromText("valueStandardMU"), EncodeDsiDecimal(ci.ValueStandardMU)),
                     new(CBORValue.FromText("intervalMin"),     EncodeDsiDecimal(ci.IntervalMin)),
                     new(CBORValue.FromText("intervalMax"),     EncodeDsiDecimal(ci.IntervalMax))
@@ -1422,6 +1422,11 @@ public static class DCCMcborCodec
         var map  = IndexMap(val, fieldName);
         var kind = RequireText(map, "kind", fieldName);
 
+        if (kind is "expandedUnc" or "coverageInterval" &&
+            (map.ContainsKey("distributionParameter1") || map.ContainsKey("distributionParameter2") ||
+             map.ContainsKey("degreesOfFreedom") || map.ContainsKey("correlations")))
+            throw new FormatException($"Unsupported fields in deprecated D-SI uncertainty at '{fieldName}'.");
+
         switch (kind)
         {
             case "standardMU":
@@ -1433,6 +1438,7 @@ public static class DCCMcborCodec
                     DegreesOfFreedom:       map.TryGetValue("degreesOfFreedom",       out var sd) ? DecodeDsiDouble(sd,  $"{fieldName}.degreesOfFreedom")       : null,
                     Correlations:           map.TryGetValue("correlations",           out var sc) ? DecodeDsiCorrelations(sc, $"{fieldName}.correlations")      : null);
 
+            case "expandedUnc":
             case "expandedMU":
             {
                 Double? prob = null;
@@ -1449,9 +1455,10 @@ public static class DCCMcborCodec
                     DistributionParameter1: map.TryGetValue("distributionParameter1", out var e1) ? DecodeDsiDecimal(e1, $"{fieldName}.distributionParameter1") : null,
                     DistributionParameter2: map.TryGetValue("distributionParameter2", out var e2) ? DecodeDsiDecimal(e2, $"{fieldName}.distributionParameter2") : null,
                     DegreesOfFreedom:       map.TryGetValue("degreesOfFreedom",       out var ed) ? DecodeDsiDouble(ed,  $"{fieldName}.degreesOfFreedom")       : null,
-                    Correlations:           map.TryGetValue("correlations",           out var ec) ? DecodeDsiCorrelations(ec, $"{fieldName}.correlations")      : null);
+                    Correlations:           map.TryGetValue("correlations",           out var ec) ? DecodeDsiCorrelations(ec, $"{fieldName}.correlations")      : null) { IsLegacy = kind == "expandedUnc" };
             }
 
+            case "coverageInterval":
             case "coverageIntervalMU":
             {
                 Double? prob = null;
@@ -1469,7 +1476,7 @@ public static class DCCMcborCodec
                     DistributionParameter1: map.TryGetValue("distributionParameter1", out var c1) ? DecodeDsiDecimal(c1, $"{fieldName}.distributionParameter1") : null,
                     DistributionParameter2: map.TryGetValue("distributionParameter2", out var c2) ? DecodeDsiDecimal(c2, $"{fieldName}.distributionParameter2") : null,
                     DegreesOfFreedom:       map.TryGetValue("degreesOfFreedom",       out var cd) ? DecodeDsiDouble(cd,  $"{fieldName}.degreesOfFreedom")       : null,
-                    Correlations:           map.TryGetValue("correlations",           out var cc) ? DecodeDsiCorrelations(cc, $"{fieldName}.correlations")      : null);
+                    Correlations:           map.TryGetValue("correlations",           out var cc) ? DecodeDsiCorrelations(cc, $"{fieldName}.correlations")      : null) { IsLegacy = kind == "coverageInterval" };
             }
 
             case "dependenciesMU":
