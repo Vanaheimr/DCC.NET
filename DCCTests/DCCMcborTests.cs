@@ -30,6 +30,41 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests
         private static String GetAssetPath(String fileName)
             => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", fileName);
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CustomXmlPreservesInheritedSiPrefixOrExplicitDefault(Boolean explicitDefault)
+        {
+            var si   = DCCSchema.SINamespace;
+            var doc  = XDocument.Load(GetAssetPath("minimal_v3.4.0.xml"));
+            var data = doc.Descendants(XName.Get("data", DCCSchema.NamespaceUri)).First();
+            doc.Root!.SetAttributeValue(XNamespace.Xmlns + "si", si.NamespaceName);
+            var real = new XElement(si + "real", new XElement(si + "value", "1.200"), new XElement(si + "unit", @"\volt"));
+            if (explicitDefault)
+                real.SetAttributeValue("xmlns", si.NamespaceName);
+            data.ReplaceNodes(new XElement(data.Name.Namespace + "xml", real));
+
+            var original = DigitalCalibrationCertificate.Parse(doc, validateSchema: true);
+            var restored = DigitalCalibrationCertificate.FromMcborBytes(original.ToMcborBytes());
+            foreach (var cert in new[] { original, restored })
+            {
+                var results = FindMapEntry(cert.ToMcborValue().UntaggedValue, "measurementResults");
+                var first   = FindMapEntry(results, "measurementResults").AsArray()[0];
+                var result  = FindMapEntry(first, "results").AsArray()[0];
+                var item    = FindMapEntry(FindMapEntry(result, "data"), "items").AsArray()[0];
+                var element = FindMapEntry(FindMapEntry(item, "xml"), "element");
+                if (explicitDefault)
+                    Assert.That(FindMapEntry(FindMapEntry(element, "nsDecls"), "").AsText(), Is.EqualTo(si.NamespaceName));
+                else
+                {
+                    Assert.That(FindMapEntry(element, "prefix").AsText(), Is.EqualTo("si"));
+                    Assert.That(element.AsMap().Any(pair => pair.Key.AsText() == "nsDecls"), Is.False);
+                    foreach (var child in FindMapEntry(element, "children").AsArray())
+                        Assert.That(FindMapEntry(child, "prefix").AsText(), Is.EqualTo("si"));
+                }
+            }
+            Assert.That(restored.ToMcborBytes(), Is.EqualTo(original.ToMcborBytes()));
+        }
+
         [Test]
         public void PreservesCorrelationScaleAcrossXmlAndMcbor()
         {

@@ -412,6 +412,16 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 }
             }
 
+            // Detached DCCCustomXml subtrees no longer have the certificate root as an
+            // ancestor. Reuse its implicit bindings unless a local declaration wins.
+            if (String.IsNullOrEmpty(prefix) && nsUri != nextDefault)
+            {
+                var rootPrefix = nsUri == DCCSchema.SINamespaceUri ? "si" :
+                                 nsUri == DCCSchema.NamespaceUri   ? "dcc" : null;
+                if (rootPrefix is not null && nextPrefixes.TryGetValue(rootPrefix, out var uri) && uri == nsUri)
+                    prefix = rootPrefix;
+            }
+
             // Ensure element namespace is declared if constructed programmatically in C# without explicit xmlns XAttribute
             if (!String.IsNullOrEmpty(nsUri))
             {
