@@ -49,6 +49,7 @@ dotnet test DCCTests/DCCTests.csproj --configuration Release --no-build
 
 ## 5. Language & Style Conventions
 
-- Follow GraphDefined / Vanaheimr C# house style (`.editorconfig`): explicit CLR type names (`String`, `Int32`, `Boolean`, `Decimal`, `Double`, `Byte`), `Nullable=enable`, and file-scoped namespaces (`namespace org.GraphDefined.Vanaheimr.DCC;`).
+- Follow GraphDefined / Vanaheimr C# house style: explicit CLR type names (`String`, `Int32`, `Boolean`, `Decimal`, `Double`, `Byte`), `Nullable=enable`, and **block-scoped** namespaces (`namespace org.GraphDefined.Vanaheimr.DCC` with the file's contents indented inside it), as in Styx, COSE.NET and MetrologicalCBOR.NET. Preprocessor directives stay at column 0, also inside a namespace and a type.
+- `.editorconfig` carries the indentation, the CLR type names and the namespace style. `Nullable` is an MSBuild property, and everything else is the code around you.
 - Keep all source code, identifiers, XML documentation comments, error messages, commit messages, and `README.md` in **English**.
 - Communicate with the maintainer in **German** unless requested otherwise.

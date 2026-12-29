@@ -24,6 +24,7 @@ csharp_style_pattern_matching_over_as_with_null_check = true:suggestion
 dotnet_style_coalesce_expression = true:suggestion
 dotnet_style_null_propagation = true:suggestion
 dotnet_style_require_accessibility_modifiers = always:suggestion
+csharp_style_namespace_declarations = block_scoped:suggestion
 
 csharp_space_around_binary_operators = ignore
 csharp_space_after_cast = ignore
