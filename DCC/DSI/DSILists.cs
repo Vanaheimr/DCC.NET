@@ -51,6 +51,12 @@ namespace org.GraphDefined.Vanaheimr.DCC
         /// <summary>Gets an optional multivariate coverage region uncertainty across the items.</summary>
         public DSIRegionMU? MultivariateUncertainty { get; }
 
+        /// <summary>Preserve the lowercase listsignificantDigit spelling.</summary>
+        public Boolean LegacyDigit { get; init; }
+
+        /// <summary>Preserve the listUnivariateUnc wrapper independently of its choice.</summary>
+        public Boolean LegacyListUncertainty { get; init; }
+
         /// <summary>Creates a validated <see cref="DSIRealList"/>.</summary>
         public DSIRealList(IEnumerable<DSIReal>      items,
                            String?                   label                     = null,
@@ -100,10 +106,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 el.Add(ListUnitPid.Value.ToXml("listUnitPid"));
 
             if (ListSignificantDigit.HasValue)
-                el.Add(new XElement(si + "listSignificantDigit", ListSignificantDigit.Value.ToString(CultureInfo.InvariantCulture)));
+                el.Add(new XElement(si + (LegacyDigit ? "listsignificantDigit" : "listSignificantDigit"), ListSignificantDigit.Value.ToString(CultureInfo.InvariantCulture)));
 
             if (ListUnivariateUncertainty is not null)
-                el.Add(ListUnivariateUncertainty.ToContainerElement("listMeasurementUncertaintyUnivariate"));
+                el.Add(ListUnivariateUncertainty.ToContainerElement(LegacyListUncertainty ? "listUnivariateUnc" : "listMeasurementUncertaintyUnivariate"));
 
             foreach (var item in Items)
             {
@@ -159,7 +165,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             }
 
             DSIUnivariateUncertainty? listUnc = null;
-            if (element.Element(si + "listMeasurementUncertaintyUnivariate") is { } luEl)
+            if ((element.Element(si + "listMeasurementUncertaintyUnivariate") ?? element.Element(si + "listUnivariateUnc")) is { } luEl)
             {
                 if (!DSIUnivariateUncertainty.TryParseContainer(luEl, out var parsedLu))
                     return false;
@@ -168,7 +174,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             }
 
             DSIRegionMU? multiUnc = null;
-            if (element.Element(si + "measurementUncertaintyMultivariate") is { } muEl)
+            if ((element.Element(si + "measurementUncertaintyMultivariate") ?? DSIRegionMU.LegacyContainer(element)) is { } muEl)
             {
                 if (!DSIRegionMU.TryParseContainer(muEl, out var parsedMu))
                     return false;
@@ -189,7 +195,11 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 items.Add(parsedReal);
             }
 
-            result = new DSIRealList(items, element.Element(si + "label")?.Value, dt, listQk, listUnit, listUpid, listSig, listUnc, multiUnc);
+            result = new DSIRealList(items, element.Element(si + "label")?.Value, dt, listQk, listUnit, listUpid, listSig, listUnc, multiUnc)
+            {
+                LegacyDigit           = element.Element(si + "listsignificantDigit") is not null,
+                LegacyListUncertainty = element.Element(si + "listUnivariateUnc") is not null
+            };
             return true;
         }
     }
@@ -518,6 +528,8 @@ namespace org.GraphDefined.Vanaheimr.DCC
                     return false;
                 }
             }
+            else if (DSIRegionMU.LegacyContainer(element) is not null && !DSIRegionMU.TryParseContainer(element, out multiUnc))
+                return false;
 
             result = new DSIRealListXmlList(vals, units, uniqueIds, labels, qks, upids, sigDigits, dts, univUncs, multiUnc)
                      { MultivariateDependencies = multiDeps };
@@ -1060,6 +1072,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
         /// <summary>Gets an optional list-level bivariate uncertainty.</summary>
         public DSIRegionMU? ListBivariateUncertainty { get; }
 
+        /// <summary>Preserve the optional empty choice in listBivariateUncType.</summary>
+        public Boolean EmptyListBivariateUnc { get; init; }
+
         /// <summary>Gets optional list-level bivariate dependency uncertainty entries (<c>si:bivariateDependenciesMU</c>).</summary>
         public IReadOnlyList<DSIDependenciesMU>? ListBivariateDependencies { get; init; }
 
@@ -1122,7 +1137,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (ListUnitPhasePid.HasValue)
                 el.Add(ListUnitPhasePid.Value.ToXml("listUnitPhPid"));
 
-            if (ListBivariateUncertainty is not null)
+            if (EmptyListBivariateUnc)
+                el.Add(new XElement(si + "listBivariateUnc"));
+            else if (ListBivariateUncertainty is not null)
                 el.Add(ListBivariateUncertainty.ToContainerXml("listMeasurementUncertaintyBivariate"));
             else if (ListBivariateDependencies is { Count: > 0 })
                 el.Add(new XElement(si + "listMeasurementUncertaintyBivariate",
@@ -1170,7 +1187,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             DSIRegionMU?                      listBiv     = null;
             IReadOnlyList<DSIDependenciesMU>? listBivDeps = null;
-            if (element.Element(si + "listMeasurementUncertaintyBivariate") is { } lbEl)
+            var lbEl  = element.Element(si + "listMeasurementUncertaintyBivariate") ?? element.Element(si + "listBivariateUnc");
+            var empty = lbEl is { HasElements: false } && lbEl.Name == si + "listBivariateUnc";
+            if (lbEl is not null && !empty)
             {
                 if (lbEl.Element(si + "bivariateDependenciesMU") is { } bdEl)
                 {
@@ -1184,7 +1203,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             }
 
             DSIRegionMU? multiUnc = null;
-            if (element.Element(si + "measurementUncertaintyMultivariate") is { } mEl &&
+            if ((element.Element(si + "measurementUncertaintyMultivariate") ?? DSIRegionMU.LegacyContainer(element)) is { } mEl &&
                 !DSIRegionMU.TryParseContainer(mEl, out multiUnc))
             {
                 return false;
@@ -1214,7 +1233,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 DSIUnitPid.TryReadFrom(element, "listUnitPhPid"),
                 listBiv,
                 multiUnc)
-                { ListBivariateDependencies = listBivDeps };
+                { ListBivariateDependencies = listBivDeps, EmptyListBivariateUnc = empty };
 
             return true;
         }

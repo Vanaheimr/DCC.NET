@@ -8,6 +8,52 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests
     public sealed class DSIV230ModelTests
     {
         [Test]
+        public void PreservesBothConstantUncertainties()
+        {
+            var si = DCCSchema.SINamespace;
+            var xml = XElement.Parse($"""
+                <constant xmlns="{si}">
+                  <value>1.200</value><unit>\volt</unit>
+                  <uncertainty>0.00500</uncertainty><valueStandardMU>0.0040</valueStandardMU>
+                </constant>
+                """);
+            var constant = (DSIConstant) DSIQuantity.Parse(xml);
+            Assert.That(constant.LegacyUncertainty, Is.EqualTo(0.00500m));
+            Assert.That(constant.ToXml().Element(si + "uncertainty")?.Value, Is.EqualTo("0.00500"));
+            Assert.That(constant.ToXml().Element(si + "valueStandardMU")?.Value, Is.EqualTo("0.0040"));
+        }
+
+        [Test]
+        public void PreservesHistoricRowWrapper()
+        {
+            var si = DCCSchema.SINamespace;
+            var xml = XElement.Parse($"""
+                <realList xmlns="{si}">
+                  <listUnit>\volt</listUnit><listsignificantDigit>4</listsignificantDigit>
+                  <real><value>1.200</value><measurementUncertaintyUnivaraite>
+                    <standardMU><valueStandardMU>0.050</valueStandardMU></standardMU>
+                  </measurementUncertaintyUnivaraite></real>
+                </realList>
+                """);
+            Assert.That(DSIRealList.TryParse(xml, out var list), Is.True);
+            Assert.That(list!.LegacyDigit, Is.True);
+            Assert.That(list.Items[0].LegacyRowWrapper, Is.True);
+            Assert.That(list.ToXml().Descendants(si + "measurementUncertaintyUnivaraite").Count(), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void RejectsHistoricRegionWithoutCovariance()
+        {
+            var xml = XElement.Parse($"""
+                <complex xmlns="{DCCSchema.SINamespace}">
+                  <valueReal>1</valueReal><valueImag>0</valueImag><unit>\volt</unit>
+                  <rectangularRegion><coverageFactor>2</coverageFactor><coverageProbability>0.95</coverageProbability></rectangularRegion>
+                </complex>
+                """);
+            Assert.That(DSIComplex.TryParse(xml, out _), Is.False);
+        }
+
+        [Test]
         public void PreservesLegacyScalarUncertainty()
         {
             var si = DCCSchema.SINamespace;

@@ -234,7 +234,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             var biv     = inheritedBivariateUnc;
             var bivDeps = inheritedBivariateDeps;
-            if (element.Element(si + "measurementUncertaintyBivariate") is { } bivEl)
+            if ((element.Element(si + "measurementUncertaintyBivariate") ?? DSIRegionMU.LegacyContainer(element)) is { } bivEl)
             {
                 if (bivEl.Element(si + "bivariateDependenciesMU") is { } depContainer)
                 {

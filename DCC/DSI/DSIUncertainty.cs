@@ -778,13 +778,28 @@ namespace org.GraphDefined.Vanaheimr.DCC
         String?             Distribution        = null,
         Double?             DegreesOfFreedom    = null)
     {
+        /// <summary>Preserves the original pre-MU region with scalar covariance fields.</summary>
+        public Boolean IsLegacy { get; init; }
+
+        internal static XElement? LegacyContainer(XElement owner)
+        {
+            var si     = DCCSchema.SINamespace;
+            var suffix = owner.Name.LocalName == "realListXMLList" ? "XMLList" : "";
+            return owner.Element(si + ("ellipsoidalRegion" + suffix)) is not null ||
+                   owner.Element(si + ("rectangularRegion" + suffix)) is not null ? owner : null;
+        }
+
         internal XElement ToContainerXml(String containerLocalName)
         {
             if (CoverageFactor < 1m)
                 throw new InvalidOperationException("D-SI v2.3.0 region coverageFactor must be >= 1.");
 
             var si         = DCCSchema.SINamespace;
-            var regionName = Kind == DSIRegionKind.Ellipsoidal ? "ellipsoidalRegionMU" : "rectangularRegionMU";
+            var shape      = Kind == DSIRegionKind.Ellipsoidal ? "ellipsoidalRegion" : "rectangularRegion";
+            var suffix     = containerLocalName.EndsWith("XMLList", StringComparison.Ordinal) ? "XMLList" : "";
+            var regionName = shape + (IsLegacy ? suffix : "MU");
+            if (IsLegacy && DegreesOfFreedom.HasValue)
+                throw new InvalidOperationException("Legacy regions cannot carry degreesOfFreedom.");
 
             var region = new XElement(
                 si + regionName,
@@ -798,11 +813,20 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (DegreesOfFreedom.HasValue)
                 region.Add(new XElement(si + "degreesOfFreedom", DSIXmlFormatting.FormatDegreesOfFreedom(DegreesOfFreedom.Value)));
 
+            if (IsLegacy)
+                return containerLocalName == "listMeasurementUncertaintyBivariate"
+                           ? new XElement(si + "listBivariateUnc", region)
+                           : region;
+
             return new XElement(si + containerLocalName, region);
         }
 
         internal XElement ToXmlListContainerXml(String containerLocalName)
         {
+            // A historic *RegionXMLList still uses scalar children.
+            if (IsLegacy)
+                return ToContainerXml(containerLocalName);
+
             if (CoverageFactor < 1m)
                 throw new InvalidOperationException("D-SI v2.3.0 region coverageFactor must be >= 1.");
 
@@ -829,8 +853,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
             region = null;
             var si = DCCSchema.SINamespace;
 
-            var ell = container.Element(si + "ellipsoidalRegionMU");
-            var rec = container.Element(si + "rectangularRegionMU");
+            var legacy = LegacyContainer(container) is not null;
+            var suffix = legacy ? (container.Name.LocalName == "realListXMLList" ? "XMLList" : "") : "MU";
+            var ell    = container.Element(si + ("ellipsoidalRegion" + suffix));
+            var rec    = container.Element(si + ("rectangularRegion" + suffix));
             var el  = ell ?? rec;
             if (el is null)
                 return false;
@@ -846,7 +872,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 return false;
             }
 
-            region = new DSIRegionMU(kind, matrix, kVal, prob, el.Element(si + "distribution")?.Value, dof);
+            if (legacy && dof.HasValue)
+                return false;
+
+            region = new DSIRegionMU(kind, matrix, kVal, prob, el.Element(si + "distribution")?.Value, dof) { IsLegacy = legacy };
             return true;
         }
 

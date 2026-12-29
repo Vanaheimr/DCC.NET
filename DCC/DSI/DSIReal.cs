@@ -20,6 +20,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
         DateTimeOffset?           DateTime         = null,
         DSIUnivariateUncertainty? Uncertainty      = null) : IDSIQuantity
     {
+        /// <summary>Preserve the SI_Format.xsd row spelling measurementUncertaintyUnivaraite.</summary>
+        public Boolean LegacyRowWrapper { get; init; }
+
         /// <summary>The XML element name <c>si:real</c>.</summary>
         public static readonly XName XmlName = DCCSchema.SINamespace + "real";
 
@@ -60,7 +63,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 el.Add(new XElement(si + "dateTime", DSIXmlFormatting.FormatDateTime(DateTime.Value)));
 
             if (Uncertainty is not null)
-                el.Add(Uncertainty.IsLegacy ? Uncertainty.ToChoiceElement() : Uncertainty.ToContainerElement());
+                el.Add(Uncertainty.IsLegacy
+                           ? Uncertainty.ToChoiceElement()
+                           : Uncertainty.ToContainerElement(LegacyRowWrapper ? "measurementUncertaintyUnivaraite" : "measurementUncertaintyUnivariate"));
 
             return el;
         }
@@ -223,12 +228,13 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             var uncertainty = inheritedListUncertainty;
             var choices = element.Elements().Where(e => e.Name == si + "measurementUncertaintyUnivariate" ||
+                                                       e.Name == si + "measurementUncertaintyUnivaraite" ||
                                                        e.Name == si + "expandedUnc" || e.Name == si + "coverageInterval").ToArray();
             if (choices.Length > 1)
                 return false;
             if (choices.Length == 1)
             {
-                var muEl = (choices[0].Name == si + "measurementUncertaintyUnivariate" ? choices[0] : element);
+                var muEl = choices[0].Name.LocalName is "expandedUnc" or "coverageInterval" ? element : choices[0];
                 if (!DSIUnivariateUncertainty.TryParseContainer(muEl, out var parsedMu))
                     return false;
 
@@ -244,7 +250,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 UnitPid:          DSIUnitPid.TryReadFrom(element, "unitPid") ?? inheritedUnitPid,
                 SignificantDigit: sigDigit,
                 DateTime:         dt,
-                Uncertainty:      uncertainty);
+                Uncertainty:      uncertainty)
+            {
+                LegacyRowWrapper = choices.FirstOrDefault()?.Name == si + "measurementUncertaintyUnivaraite"
+            };
 
             return true;
         }

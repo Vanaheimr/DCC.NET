@@ -732,7 +732,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (real.DateTime.HasValue)
                 AddText(entries, "dateTime", DSIXmlFormatting.FormatDateTime(real.DateTime.Value));
             if (real.Uncertainty is not null)
-                entries.Add(new(CBORValue.FromText("uncertainty"), EncodeDsiUnivariateUncertainty(real.Uncertainty)));
+                entries.Add(new(CBORValue.FromText(real.LegacyRowWrapper ? "measurementUncertaintyUnivaraite" : "uncertainty"), EncodeDsiUnivariateUncertainty(real.Uncertainty)));
 
             return CBORValue.FromMap(entries);
         }
@@ -755,6 +755,14 @@ namespace org.GraphDefined.Vanaheimr.DCC
             return DecodeDsiRealMap(map, fieldName);
         }
 
+        private static String Spelling(Dictionary<String, CBORValue> map, String current, String historic)
+        {
+            if (map.ContainsKey(current) && map.ContainsKey(historic))
+                throw new FormatException($"Conflicting D-SI spellings for '{current}'.");
+
+            return map.ContainsKey(historic) ? historic : current;
+        }
+
         private static DSIReal DecodeDsiRealMap(Dictionary<String, CBORValue> map, String fieldName)
         {
             var val      = DecodeDsiDecimal(RequireField(map, "value", fieldName), $"{fieldName}.value");
@@ -765,9 +773,12 @@ namespace org.GraphDefined.Vanaheimr.DCC
             var upid     = map.TryGetValue("unitPid",      out var upVal) ? DecodeDsiUnitPid(upVal, $"{fieldName}.unitPid")              : (DSIUnitPid?) null;
             var sigDig   = OptionalInt32(map, "significantDigit", fieldName);
             var dt       = OptionalDateTimeOffset(map, "dateTime", fieldName);
-            var unc      = map.TryGetValue("uncertainty",  out var uVal)  ? DecodeDsiUnivariateUncertainty(uVal, $"{fieldName}.uncertainty") : null;
+            var unc      = map.TryGetValue(Spelling(map, "uncertainty", "measurementUncertaintyUnivaraite"), out var uVal)  ? DecodeDsiUnivariateUncertainty(uVal, $"{fieldName}.uncertainty") : null;
 
-            return new DSIReal(val, unit, uniqueId, label, qk, upid, sigDig, dt, unc);
+            return new DSIReal(val, unit, uniqueId, label, qk, upid, sigDig, dt, unc)
+            {
+                LegacyRowWrapper = map.ContainsKey("measurementUncertaintyUnivaraite")
+            };
         }
 
         private static CBORValue EncodeDsiRealInterval(DSIRealInterval interval)
@@ -827,6 +838,8 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 entries.Add(new(CBORValue.FromText("significantDigit"), CBORValue.FromInt64(constant.SignificantDigit.Value)));
             if (constant.DateTime.HasValue)
                 AddText(entries, "dateTime", DSIXmlFormatting.FormatDateTime(constant.DateTime.Value));
+            if (constant.LegacyUncertainty.HasValue)
+                entries.Add(new(CBORValue.FromText("uncertainty"), EncodeDsiDecimal(constant.LegacyUncertainty.Value)));
             if (constant.ValueStandardMU.HasValue)
                 entries.Add(new(CBORValue.FromText("valueStandardMU"), EncodeDsiDecimal(constant.ValueStandardMU.Value)));
             if (!String.IsNullOrWhiteSpace(constant.Distribution))
@@ -858,7 +871,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 DistributionParameter1: map.TryGetValue("distributionParameter1", out var p1Val) ? DecodeDsiDecimal(p1Val, $"{fieldName}.distributionParameter1") : null,
                 DistributionParameter2: map.TryGetValue("distributionParameter2", out var p2Val) ? DecodeDsiDecimal(p2Val, $"{fieldName}.distributionParameter2") : null,
                 DegreesOfFreedom:       map.TryGetValue("degreesOfFreedom",       out var dVal)  ? DecodeDsiDouble(dVal,   $"{fieldName}.degreesOfFreedom")       : null,
-                Correlations:           map.TryGetValue("correlations",           out var cVal)  ? DecodeDsiCorrelations(cVal, $"{fieldName}.correlations")       : null);
+                Correlations:           map.TryGetValue("correlations",           out var cVal)  ? DecodeDsiCorrelations(cVal, $"{fieldName}.correlations")       : null)
+            {
+                LegacyUncertainty = map.TryGetValue("uncertainty", out var legacy) ? DecodeDsiDecimal(legacy, $"{fieldName}.uncertainty") : null
+            };
 
         private static CBORValue EncodeDsiComplex(DSIComplex complex)
         {
@@ -987,9 +1003,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (list.ListUnitPid.HasValue)
                 entries.Add(new(CBORValue.FromText("listUnitPid"), EncodeDsiUnitPid(list.ListUnitPid.Value)));
             if (list.ListSignificantDigit.HasValue)
-                entries.Add(new(CBORValue.FromText("listSignificantDigit"), CBORValue.FromInt64(list.ListSignificantDigit.Value)));
+                entries.Add(new(CBORValue.FromText(list.LegacyDigit ? "listsignificantDigit" : "listSignificantDigit"), CBORValue.FromInt64(list.ListSignificantDigit.Value)));
             if (list.ListUnivariateUncertainty is not null)
-                entries.Add(new(CBORValue.FromText("listUnivariateUncertainty"), EncodeDsiUnivariateUncertainty(list.ListUnivariateUncertainty)));
+                entries.Add(new(CBORValue.FromText(list.LegacyListUncertainty ? "listUnivariateUnc" : "listUnivariateUncertainty"), EncodeDsiUnivariateUncertainty(list.ListUnivariateUncertainty)));
             if (list.MultivariateUncertainty is not null)
                 entries.Add(new(CBORValue.FromText("multivariateUncertainty"), EncodeDsiRegionMU(list.MultivariateUncertainty)));
 
@@ -1003,8 +1019,8 @@ namespace org.GraphDefined.Vanaheimr.DCC
             var listQk   = map.TryGetValue("listQuantityKind", out var qkVal) ? DecodeDsiQuantityKindPid(qkVal, $"{fieldName}.listQuantityKind") : (DSIQuantityKindPid?) null;
             var listUnit = OptionalText(map, "listUnit") is { } uText ? new DSIUnit(uText) : null;
             var listUpid = map.TryGetValue("listUnitPid", out var upVal) ? DecodeDsiUnitPid(upVal, $"{fieldName}.listUnitPid") : (DSIUnitPid?) null;
-            var listSig  = OptionalInt32(map, "listSignificantDigit", fieldName);
-            var listUnc  = map.TryGetValue("listUnivariateUncertainty", out var luVal) ? DecodeDsiUnivariateUncertainty(luVal, $"{fieldName}.listUnivariateUncertainty") : null;
+            var listSig  = OptionalInt32(map, Spelling(map, "listSignificantDigit", "listsignificantDigit"), fieldName);
+            var listUnc  = map.TryGetValue(Spelling(map, "listUnivariateUncertainty", "listUnivariateUnc"), out var luVal) ? DecodeDsiUnivariateUncertainty(luVal, $"{fieldName}.listUnivariateUncertainty") : null;
 
             DSIRegionMU? multiUnc = null;
             if (map.TryGetValue("multivariateUncertainty", out var muVal))
@@ -1031,7 +1047,11 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 };
             }
 
-            return new DSIRealList(items, label, dt, listQk, listUnit, listUpid, listSig, listUnc, multiUnc);
+            return new DSIRealList(items, label, dt, listQk, listUnit, listUpid, listSig, listUnc, multiUnc)
+            {
+                LegacyDigit           = map.ContainsKey("listsignificantDigit"),
+                LegacyListUncertainty = map.ContainsKey("listUnivariateUnc")
+            };
         }
 
         private static CBORValue EncodeDsiRealListXmlList(DSIRealListXmlList list)
@@ -1157,7 +1177,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (list.ListUnitPhasePid.HasValue)
                 entries.Add(new(CBORValue.FromText("listUnitPhasePid"), EncodeDsiUnitPid(list.ListUnitPhasePid.Value)));
 
-            if (list.ListBivariateUncertainty is not null)
+            if (list.EmptyListBivariateUnc)
+                entries.Add(new(CBORValue.FromText("emptyListBivariateUnc"), CBORValue.FromBoolean(true)));
+            else if (list.ListBivariateUncertainty is not null)
                 entries.Add(new(CBORValue.FromText("listBivariateUncertainty"), EncodeDsiRegionMU(list.ListBivariateUncertainty)));
             else if (list.ListBivariateDependencies is { Count: > 0 })
                 entries.Add(new(CBORValue.FromText("listBivariateUncertainty"), EncodeDsiMultiDependenciesMU(list.ListBivariateDependencies)));
@@ -1180,6 +1202,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             DSIRegionMU?                      listBiv     = null;
             IReadOnlyList<DSIDependenciesMU>? listBivDeps = null;
+            var empty = map.ContainsKey("emptyListBivariateUnc");
+            if (empty && (map.ContainsKey("listBivariateUncertainty") || !RequireBool(map, "emptyListBivariateUnc", fieldName)))
+                throw new FormatException("Invalid empty listBivariateUnc marker.");
+
             if (map.TryGetValue("listBivariateUncertainty", out var lbVal))
                 (listBiv, listBivDeps) = DecodeDsiMultiUnc(lbVal, $"{fieldName}.listBivariateUncertainty");
 
@@ -1205,7 +1231,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             });
 
             return new DSIComplexList(items, label, dt, listQk, listUnit, listUPhase, listUpid, listUphPid, listBiv, multiUnc)
-                   { ListBivariateDependencies = listBivDeps };
+                   { ListBivariateDependencies = listBivDeps, EmptyListBivariateUnc = empty };
         }
 
         private static CBORValue EncodeDsiComplexListXmlList(DSIComplexListXmlList list)
@@ -1523,7 +1549,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             var entries = new List<KeyValuePair<CBORValue, CBORValue>>(7)
             {
-                new(CBORValue.FromText("kind"),             CBORValue.FromText("regionMU")),
+                new(CBORValue.FromText("kind"),             CBORValue.FromText(region.IsLegacy ? "legacyRegion" : "regionMU")),
                 new(CBORValue.FromText("regionKind"),       CBORValue.FromText(region.Kind == DSIRegionKind.Ellipsoidal ? "ellipsoidal" : "rectangular")),
                 new(CBORValue.FromText("covarianceMatrix"), CBORValue.FromArray(matrixCols)),
                 new(CBORValue.FromText("coverageFactor"),   EncodeDsiDecimal(region.CoverageFactor))
@@ -1551,7 +1577,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             var map  = IndexMap(val, fieldName);
             var kind = RequireText(map, "kind", fieldName);
 
-            if (kind == "regionMU")
+            if (kind is "regionMU" or "legacyRegion")
             {
                 var rKindText = RequireText(map, "regionKind", fieldName);
                 var rKind     = rKindText switch
@@ -1584,13 +1610,16 @@ namespace org.GraphDefined.Vanaheimr.DCC
                     prob = Double.IsNaN(d) ? null : d;
                 }
 
+                if (kind == "legacyRegion" && map.ContainsKey("degreesOfFreedom"))
+                    throw new FormatException("Legacy regions cannot carry degreesOfFreedom.");
+
                 var region = new DSIRegionMU(
                     Kind:                rKind,
                     CovarianceMatrix:    new DSICovarianceMatrix(cols),
                     CoverageFactor:      DecodeDsiDecimal(RequireField(map, "coverageFactor", fieldName), $"{fieldName}.coverageFactor"),
                     CoverageProbability: prob,
                     Distribution:        OptionalText(map, "distribution"),
-                    DegreesOfFreedom:    map.TryGetValue("degreesOfFreedom", out var dofVal) ? DecodeDsiDouble(dofVal, $"{fieldName}.degreesOfFreedom") : null);
+                    DegreesOfFreedom:    map.TryGetValue("degreesOfFreedom", out var dofVal) ? DecodeDsiDouble(dofVal, $"{fieldName}.degreesOfFreedom") : null) { IsLegacy = kind == "legacyRegion" };
 
                 return (region, null);
             }

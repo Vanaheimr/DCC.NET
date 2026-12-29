@@ -25,6 +25,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
         Double?             DegreesOfFreedom       = null,
         DSICorrelations?    Correlations           = null) : IDSIQuantity
     {
+        /// <summary>The historic si:uncertainty field, independent of si:valueStandardMU.</summary>
+        public Decimal? LegacyUncertainty { get; init; }
+
         /// <summary>The XML element name <c>si:constant</c>.</summary>
         public static readonly XName XmlName = DCCSchema.SINamespace + "constant";
 
@@ -38,11 +41,11 @@ namespace org.GraphDefined.Vanaheimr.DCC
         public Boolean TryToMetrologicalValue([NotNullWhen(true)] out MetrologicalValue value)
         {
             MeasurementUncertainty? mu = null;
-            if (ValueStandardMU.HasValue)
+            if ((ValueStandardMU ?? LegacyUncertainty) is { } standard)
             {
                 var dof = DegreesOfFreedom is { } d && !Double.IsInfinity(d) && !Double.IsNaN(d) ? d : (Double?) null;
                 mu = new MeasurementUncertainty(
-                    Value:            ValueStandardMU.Value,
+                    Value:            standard,
                     Distribution:     DSIUnivariateUncertainty.ParseDSIDistribution(Distribution),
                     DegreesOfFreedom: dof);
             }
@@ -77,6 +80,8 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (DateTime.HasValue)
                 el.Add(new XElement(si + "dateTime", DSIXmlFormatting.FormatDateTime(DateTime.Value)));
 
+            if (LegacyUncertainty.HasValue)
+                el.Add(new XElement(si + "uncertainty", DSIXmlFormatting.FormatDecimal(LegacyUncertainty.Value)));
             if (ValueStandardMU.HasValue)
                 el.Add(new XElement(si + "valueStandardMU", DSIXmlFormatting.FormatDecimal(ValueStandardMU.Value)));
 
@@ -126,6 +131,15 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 dt = parsedDt;
             }
 
+            Decimal? legacy = null;
+            if (element.Element(si + "uncertainty") is { } legacyEl)
+            {
+                if (!DSIXmlFormatting.TryParseDecimal(legacyEl.Value, out var parsedLegacy) || parsedLegacy < 0m)
+                    return false;
+
+                legacy = parsedLegacy;
+            }
+
             Decimal? uStd = null;
             if (element.Element(si + "valueStandardMU") is { } uEl)
             {
@@ -159,7 +173,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 DistributionParameter1: p1,
                 DistributionParameter2: p2,
                 DegreesOfFreedom:       dof,
-                Correlations:           corr);
+                Correlations:           corr) { LegacyUncertainty = legacy };
 
             return true;
         }
