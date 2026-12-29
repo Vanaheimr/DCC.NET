@@ -31,12 +31,25 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 throw new ArgumentException("Correlation values and correlated quantity IDs must be non-empty and have identical counts.");
         }
 
+        // Retain the decimal scale from XML and mCBOR. Values remains the public
+        // Double projection for compatibility. A null element represents NaN.
+        internal IReadOnlyList<Decimal?>? ExactValues { get; private init; }
+
+        internal static DSICorrelations FromDecimals(Decimal?[] values, IEnumerable<String> ids)
+            => new(values.Select(value => value.HasValue ? (Double) value.Value : Double.NaN), ids)
+            {
+                ExactValues = values
+            };
+
         internal XElement ToXml()
         {
             var si = DCCSchema.SINamespace;
+            var tokens = ExactValues is null
+                             ? Values.Select(DSIXmlFormatting.FormatDouble)
+                             : ExactValues.Select(value => value.HasValue ? DSIXmlFormatting.FormatDecimal(value.Value) : "NaN");
             return new XElement(
                 si + "correlations",
-                new XElement(si + "valueCorrelation",     DSIXmlFormatting.JoinXmlList(Values.Select(DSIXmlFormatting.FormatDouble))),
+                new XElement(si + "valueCorrelation",     DSIXmlFormatting.JoinXmlList(tokens)),
                 new XElement(si + "correlatedQuantityID", DSIXmlFormatting.JoinXmlList(CorrelatedQuantityIds)));
         }
 
@@ -51,21 +64,20 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (valTokens.Length == 0 || valTokens.Length != idTokens.Length)
                 return false;
 
-            var vals = new Double[valTokens.Length];
+            var vals = new Decimal?[valTokens.Length];
             for (var i = 0; i < valTokens.Length; i++)
             {
                 if (String.Equals(valTokens[i], "NaN", StringComparison.OrdinalIgnoreCase))
-                {
-                    vals[i] = Double.NaN;
-                }
-                else if (!Double.TryParse(valTokens[i], NumberStyles.Float, CultureInfo.InvariantCulture, out vals[i]) ||
-                         vals[i] < -1.0 || vals[i] > 1.0)
-                {
+                    continue;
+
+                if (!DSIXmlFormatting.TryParseDecimal(valTokens[i], out var coefficient) ||
+                    coefficient is < -1m or > 1m)
                     return false;
-                }
+
+                vals[i] = coefficient;
             }
 
-            correlations = new DSICorrelations(vals, idTokens);
+            correlations = FromDecimals(vals, idTokens);
             return true;
         }
     }

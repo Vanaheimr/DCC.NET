@@ -30,6 +30,31 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests
         private static String GetAssetPath(String fileName)
             => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", fileName);
 
+        [Test]
+        public void PreservesCorrelationScaleAcrossXmlAndMcbor()
+        {
+            const String coefficients = "0.250 -0.10 NaN 0.1234567890123456789012345678";
+            var si  = DCCSchema.SINamespace;
+            var doc = XDocument.Load(GetAssetPath("minimal_v3.4.0.xml"));
+            var data = doc.Descendants(XName.Get("data", "https://ptb.de/dcc")).First();
+            data.ReplaceNodes(new XElement(data.Name.Namespace + "quantity", XElement.Parse($"""
+                <constant xmlns="{si}">
+                    <value>1.20000</value><unit>\volt</unit>
+                    <correlations>
+                        <valueCorrelation>{coefficients}</valueCorrelation>
+                        <correlatedQuantityID>a b c d</correlatedQuantityID>
+                    </correlations>
+                </constant>
+                """)));
+            var original = DigitalCalibrationCertificate.Parse(doc, validateSchema: true);
+            var restored = DigitalCalibrationCertificate.FromMcborBytes(original.ToMcborBytes());
+            foreach (var cert in new[] { original, restored })
+            {
+                var xml = XDocument.Parse(cert.ToCanonicalXmlString());
+                Assert.That(xml.Descendants(si + "valueCorrelation").Single().Value, Is.EqualTo(coefficients));
+            }
+        }
+
         private static DigitalCalibrationCertificate LoadMinimalWithMeasuredVoltage(Decimal value = 800.00m)
         {
             var xmlText  = File.ReadAllText(GetAssetPath("minimal_v3.4.0.xml"), Encoding.UTF8);

@@ -1316,16 +1316,31 @@ namespace org.GraphDefined.Vanaheimr.DCC
         private static CBORValue EncodeDsiCorrelations(DSICorrelations corr)
             => CBORValue.FromMap(
             [
-                new(CBORValue.FromText("values"),                CBORValue.FromArray(corr.Values.Select(EncodeDsiDouble))),
+                new(CBORValue.FromText("values"),                CBORValue.FromArray(
+                    corr.ExactValues is null
+                        ? corr.Values.Select(EncodeDsiDouble)
+                        : corr.ExactValues.Select(value => value.HasValue ? EncodeDsiDecimal(value.Value) : CBORValue.FromHalf(Half.NaN)))),
                 new(CBORValue.FromText("correlatedQuantityIds"), CBORValue.FromArray(corr.CorrelatedQuantityIds.Select(CBORValue.FromText)))
             ]);
 
         private static DSICorrelations DecodeDsiCorrelations(CBORValue val, String fieldName)
         {
             var map  = IndexMap(val, fieldName);
-            var vals = DecodeArray(RequireField(map, "values", fieldName), $"{fieldName}.values", DecodeDsiDouble);
+            static Decimal? Coefficient(CBORValue value, String path)
+            {
+                if (value.Kind is CBORValueKind.HalfFloat or CBORValueKind.SingleFloat or CBORValueKind.DoubleFloat &&
+                    Double.IsNaN(value.AsDouble()))
+                    return null;
+
+                var coefficient = DecodeDsiDecimal(value, path);
+                return coefficient is >= -1m and <= 1m
+                           ? coefficient
+                           : throw new FormatException($"Correlation outside [-1, 1] at '{path}'.");
+            }
+
+            var vals = DecodeArray(RequireField(map, "values", fieldName), $"{fieldName}.values", Coefficient);
             var ids  = RequireTextArray(map, "correlatedQuantityIds", fieldName);
-            return new DSICorrelations(vals, ids);
+            return DSICorrelations.FromDecimals(vals, ids);
         }
 
         private static CBORValue EncodeDsiUnivariateUncertainty(DSIUnivariateUncertainty unc)
