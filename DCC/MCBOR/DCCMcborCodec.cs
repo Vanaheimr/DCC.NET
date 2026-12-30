@@ -204,6 +204,10 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
         internal static CBORValue EncodeDsiDecimal(Decimal value)
         {
+            // Neither an integer nor a Tag 4 mantissa can carry the sign of zero.
+            if (DSIXmlFormatting.IsNegativeZero(value))
+                return CBORValue.FromText(DSIXmlFormatting.FormatDecimal(value));
+
             Span<Int32> bits = stackalloc Int32[4];
             Decimal.GetBits(value, bits);
             var scale = (Byte) ((bits[3] >> 16) & 0xFF);
@@ -215,6 +219,18 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
         internal static Decimal DecodeDsiDecimal(CBORValue value, String fieldName)
         {
+            if (value.Kind == CBORValueKind.TextString)
+            {
+                var token = value.AsText();
+                if (token.Length <= 31 &&
+                    DSIXmlFormatting.TryParseDecimal(token, out var zero) &&
+                    DSIXmlFormatting.IsNegativeZero(zero) &&
+                    token == DSIXmlFormatting.FormatDecimal(zero))
+                    return zero;
+
+                throw new FormatException($"Invalid negative zero at '{fieldName}'.");
+            }
+
             try
             {
                 return value.AsDecimal();
@@ -235,6 +251,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             if (Double.IsNegativeInfinity(value))
                 return CBORValue.FromHalf(Half.NegativeInfinity);
+
+            if (value == 0 && Double.IsNegative(value))
+                return CBORValue.FromText("-0");
 
             var text = value.ToString(CultureInfo.InvariantCulture);
             if (Decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dec))
@@ -275,6 +294,9 @@ namespace org.GraphDefined.Vanaheimr.DCC
         {
             if (value.Kind is CBORValueKind.HalfFloat or CBORValueKind.SingleFloat or CBORValueKind.DoubleFloat)
                 return value.AsDouble();
+
+            if (value.Kind == CBORValueKind.TextString && value.AsText() == "-0")
+                return -0.0;
 
             try
             {
@@ -695,6 +717,25 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 "list"                => DecodeDsiList(map, fieldName),
                 _                     => throw new FormatException($"Unsupported D-SI discriminator '{dsiKind}' at '{fieldName}'.")
             };
+        }
+
+        /// <summary>Encode one mCBOR-DCC reading as Tag 44252 or a lossless DsiRealMap.</summary>
+        public static Byte[] EncodeReading(DSIReal real)
+        {
+            var bytes = EncodeDsiReal(real).ToByteArray(CBORWriterOptions.Canonical);
+            DCCResourceLimits.Default.CheckCbor(bytes);
+            return bytes;
+        }
+
+        /// <summary>Read a single deterministic mCBOR-DCC reading, including signed zero.</summary>
+        public static DSIReal DecodeReading(ReadOnlySpan<Byte> bytes, DCCResourceLimits? limits = null)
+        {
+            var value = (limits ?? DCCResourceLimits.Default).ParseCbor(bytes);
+            var real  = DecodeDsiRealOrTag44252(value, "reading");
+            if (!bytes.SequenceEqual(EncodeReading(real)))
+                throw new FormatException("Noncanonical mCBOR-DCC reading.");
+
+            return real;
         }
 
         internal static CBORValue EncodeDsiReal(DSIReal real)

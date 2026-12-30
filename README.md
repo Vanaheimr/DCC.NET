@@ -637,6 +637,12 @@ Any nested XML signatures require independent verification.
 
 ### 4. Lossless `mCBOR-DCC (v1)`, `COSE_Sign` (CBOR Tag `98`) Multi-Signatures & XMLDSig Bridge
 
+For a standalone `DSIReal`, use `DCCMcborCodec.EncodeReading` and
+`DecodeReading`. They preserve negative zero and its decimal scale (0–28)
+using a D-SI map with a text value such as `"-0.00"`. Tag 44252 alone cannot
+represent that sign. Use `DSIXmlFormatting.IsNegativeZero` to inspect it and
+`DSIXmlFormatting.FormatDecimal` to reproduce the signed decimal text.
+
 `ToCanonicalXmlString()` writes compact empty tags, places namespace
 declarations before ordinary attributes and preserves carriage returns
 as character references. These bytes can differ from earlier releases.

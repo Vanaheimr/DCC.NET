@@ -40,6 +40,49 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests
         private static String GetAssetPath(String fileName)
             => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", fileName);
 
+        [Test]
+        public void NegativeZeroPreservesEveryDecimalScale()
+        {
+            for (var scale = 0; scale <= 28; scale++)
+            {
+                var token = scale == 0 ? "-0" : "-0." + new String('0', scale);
+                var input = XElement.Parse($@"<si:real xmlns:si=""https://ptb.de/si""><si:value>{token}</si:value><si:unit>\volt</si:unit></si:real>");
+                var real  = DSIReal.Parse(input);
+                var bytes = DCCMcborCodec.EncodeReading(real);
+                var copy  = DCCMcborCodec.DecodeReading(bytes);
+
+                Assert.That(real.Value, Is.Zero);
+                Assert.That(DSIXmlFormatting.IsNegativeZero(real.Value), Is.True);
+                Assert.That(real.TryToMetrologicalValue(out _), Is.False);
+                Assert.That(DSIXmlFormatting.FormatDecimal(copy.Value), Is.EqualTo(token));
+                Assert.That(copy.ToXml().Element(XName.Get("value", "https://ptb.de/si"))!.Value, Is.EqualTo(token));
+                Assert.That(DCCMcborCodec.EncodeReading(copy), Is.EqualTo(bytes));
+                Assert.That(DCCMcborCodec.EncodeReading(real with { Value = Decimal.Abs(real.Value) }), Is.Not.EqualTo(bytes));
+            }
+        }
+
+        [Test]
+        public void RejectRoundingToNegativeZero()
+        {
+            foreach (var token in new[] { "-0." + new String('0', 29), "-0e-29", "-1e-29" })
+            {
+                var input = XElement.Parse($@"<si:real xmlns:si=""https://ptb.de/si""><si:value>{token}</si:value><si:unit>\volt</si:unit></si:real>");
+                Assert.That(DSIReal.TryParse(input, out _), Is.False);
+            }
+        }
+
+        [Test]
+        public void RejectNoncanonicalNegativeZeroTokens()
+        {
+            var bytes = DCCMcborCodec.EncodeReading(new DSIReal(new Decimal(0, 0, 0, true, 2), @"\volt"));
+            foreach (var token in new[] { "+0.00", "-0.01", "-00.0", " -0.0", "-0e00" })
+            {
+                var invalid = bytes.ToArray();
+                Encoding.ASCII.GetBytes(token).CopyTo(invalid, bytes.Length - 5);
+                Assert.Throws<FormatException>(() => DCCMcborCodec.DecodeReading(invalid));
+            }
+        }
+
         [TestCaseSource(nameof(GoldenMcborConformanceVectors))]
         public void SingleQuantityMcborBridges_MatchCrossImplementationGoldenVectorsAndPreserveScale(
             String rawDecimalText,

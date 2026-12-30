@@ -122,6 +122,22 @@ namespace org.GraphDefined.Vanaheimr.DCC
                                               Boolean                                   allowStandardUncertaintyFallback = false)
         {
             value = default;
+            if (DSIXmlFormatting.IsNegativeZero(Value))
+                return false;
+
+            if (!TryProject(out value, allowStandardUncertaintyFallback))
+                return false;
+            if (value.Uncertainty is { } mu && DSIXmlFormatting.IsNegativeZero(mu.Value))
+            {
+                value = default;
+                return false;
+            }
+            return true;
+        }
+
+        private Boolean TryProject([NotNullWhen(true)] out MetrologicalValue value, Boolean allowStandardUncertaintyFallback)
+        {
+            value = default;
 
             MeasurementUncertainty? mu = null;
             if (Uncertainty is not null)
@@ -147,7 +163,7 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (liveReading.IsEmpty || coverageFactor <= 0m)
                 return false;
 
-            if (!TryToMetrologicalValue(out var certMv, allowStandardUncertaintyFallback: true))
+            if (!TryProject(out var certMv, allowStandardUncertaintyFallback: true))
                 return false;
 
             if (!certMv.TryToBaseUnit(out var certBase) || !liveReading.TryToBaseUnit(out var liveBase))

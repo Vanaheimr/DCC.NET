@@ -5,14 +5,19 @@ namespace org.GraphDefined.Vanaheimr.DCC
 {
 
     /// <summary>
-    /// Internal formatting and parsing helpers matching the exact lexical patterns of PTB D-SI v2.3.0 (<c>SI_Format.xsd</c>).
+    /// D-SI decimal formatting for XML and lossless measurement exchange.
     /// </summary>
-    internal static class DSIXmlFormatting
+    public static class DSIXmlFormatting
     {
         private static readonly Char[] XmlWhitespace = [' ', '\t', '\r', '\n'];
 
-        internal static String FormatDecimal(Decimal value)
-            => value.ToString(CultureInfo.InvariantCulture);
+        /// <summary>Whether a zero has its decimal sign bit set.</summary>
+        public static Boolean IsNegativeZero(Decimal value)
+            => value == Decimal.Zero && Decimal.IsNegative(value);
+
+        /// <summary>Format an exact decimal, preserving scale and the sign of zero.</summary>
+        public static String FormatDecimal(Decimal value)
+            => (IsNegativeZero(value) ? "-" : "") + value.ToString(CultureInfo.InvariantCulture);
 
         internal static String FormatDouble(Double value)
         {
@@ -62,7 +67,35 @@ namespace org.GraphDefined.Vanaheimr.DCC
             if (String.IsNullOrWhiteSpace(text)) return false;
             var token = text.Trim();
             DCCSimulationLimits.NumericToken(token);
-            return Decimal.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            if (!Decimal.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                return false;
+
+            if (value == Decimal.Zero && token[0] == '-')
+            {
+                // Decimal.TryParse may round a tiny nonzero to zero or clamp
+                // the scale. Neither is a lossless representation of signed zero.
+                var significand = token.AsSpan(1);
+                var e = significand.IndexOfAny('e', 'E');
+                var exponent = 0;
+                if (e >= 0)
+                {
+                    if (!Int32.TryParse(significand[(e + 1)..], NumberStyles.AllowLeadingSign,
+                                        CultureInfo.InvariantCulture, out exponent))
+                        return false;
+                    significand = significand[..e];
+                }
+
+                var point = significand.IndexOf('.');
+                var scale = point < 0 ? 0 : significand.Length - point - 1;
+                if (significand.ContainsAnyExcept('0', '.') || scale - (Int64) exponent > 28)
+                    return false;
+
+                // Decimal parsing can clear the sign of integer zero.
+                if (!Decimal.IsNegative(value))
+                    value = Decimal.Negate(value);
+            }
+
+            return true;
         }
 
         internal static Boolean TryParseOptionalProbability(String? text, out Double? probability)
