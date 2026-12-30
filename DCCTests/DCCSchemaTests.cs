@@ -20,6 +20,41 @@ namespace org.GraphDefined.Vanaheimr.DCC.Tests
         private static String MinimalExamplePath
             => Path.Combine(TestContext.CurrentContext.TestDirectory, "TestAssets", "minimal_v3.4.0.xml");
 
+        [TestCase("NaN", "+14:00", true)]
+        [TestCase("-1 0 1", "-14:00", true)]
+        [TestCase("1e-1", "+13:59", true)]
+        [TestCase("nan", "Z", false)]
+        [TestCase("0 NAN 1", "Z", false)]
+        [TestCase("0", "+14:01", false)]
+        [TestCase("0", "-15:00", false)]
+        public async Task Validate_CorrelationAndTimezoneLexicalSpace(String correlation, String zone, Boolean expected)
+        {
+            var doc = XDocument.Load(MinimalExamplePath);
+            doc.Descendants(DCCSchema.Namespace + "data").Single().ReplaceNodes(XElement.Parse($"""
+                <dcc:quantity xmlns:dcc="{DCCSchema.NamespaceUri}" xmlns:si="{DCCSchema.SINamespaceUri}">
+                  <si:real>
+                    <si:value>1.00</si:value><si:unit>\volt</si:unit>
+                    <si:dateTime>2024-02-29T23:59:59.100{zone}</si:dateTime>
+                    <si:measurementUncertaintyUnivariate>
+                      <si:standardMU>
+                        <si:valueStandardMU>0.1</si:valueStandardMU>
+                        <si:correlations>
+                          <si:valueCorrelation>{correlation}</si:valueCorrelation>
+                          <si:correlatedQuantityID>reading</si:correlatedQuantityID>
+                        </si:correlations>
+                      </si:standardMU>
+                    </si:measurementUncertaintyUnivariate>
+                  </si:real>
+                </dcc:quantity>
+                """));
+
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(doc.ToString()));
+            Assert.That(DCCSchema.Validate(doc).IsValid, Is.EqualTo(expected));
+            Assert.That(DCCSchema.Validate(stream).IsValid, Is.EqualTo(expected));
+            stream.Position = 0;
+            Assert.That((await DCCSchema.ValidateAsync(stream)).IsValid, Is.EqualTo(expected));
+        }
+
         [Test]
         public void OpenSchemaStreams_AllThreeBundledSchemasAreReadable()
         {

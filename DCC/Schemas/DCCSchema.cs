@@ -300,17 +300,14 @@ namespace org.GraphDefined.Vanaheimr.DCC
                 XmlResolver = null
             };
 
-            var readerSettings = new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver   = null
-            };
-
             // Add imported schemas first so xs:import resolves strictly from in-memory schemas with XmlResolver = null
             foreach (var resourceName in new[] { XmlDSigEmbeddedResourceName, SIEmbeddedResourceName, DCCEmbeddedResourceName })
             {
-                using var stream = OpenEmbeddedResource(resourceName);
-                using var reader = XmlReader.Create(stream, readerSettings);
+                var document = LoadEmbeddedDocument(resourceName);
+                if (resourceName is SIEmbeddedResourceName or DCCEmbeddedResourceName)
+                    EnforceLexicalSpace(document);
+
+                using var reader = document.CreateReader();
                 var schema = XmlSchema.Read(
                     reader,
                     (_, args) => throw new XmlSchemaException($"Failed to read embedded schema '{resourceName}': {args.Message}", args.Exception));
@@ -321,6 +318,39 @@ namespace org.GraphDefined.Vanaheimr.DCC
 
             schemaSet.Compile();
             return schemaSet;
+        }
+
+        // System.Xml accepts offsets beyond 14:00 and case variants of NaN in
+        // the bounded double arm of the D-SI union. Constrain the in-memory
+        // schema once for all readers. Keep the published resources unchanged.
+        private static void EnforceLexicalSpace(XDocument document)
+        {
+            XNamespace xs = XmlSchema.Namespace;
+            const String date = @"-?[0-9]{4,}-[0-9]{2}-[0-9]{2}";
+            const String time = @"T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?";
+            const String zone = @"(Z|[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))?";
+
+            foreach (var node in document.Descendants().Where(n => n.Name == xs + "element" || n.Name == xs + "list").ToArray())
+            {
+                var attribute = node.Attribute(node.Name == xs + "list" ? "itemType" : "type");
+                if (attribute?.Value is not ("xs:date" or "xs:dateTime"))
+                    continue;
+
+                var pattern = date + (attribute.Value == "xs:dateTime" ? time : "") + zone;
+                node.Add(new XElement(xs + "simpleType",
+                             new XElement(xs + "restriction", new XAttribute("base", attribute.Value),
+                                 new XElement(xs + "pattern", new XAttribute("value", pattern)))));
+                attribute.Remove();
+            }
+
+            // The other union arm already admits exactly the spelling "NaN".
+            if (document.Root?.Attribute("targetNamespace")?.Value == SINamespaceUri)
+            {
+                var interval = document.Root.Elements(xs + "simpleType")
+                                       .Single(t => t.Attribute("name")?.Value == "doubleIntervalOneType");
+                interval.Element(xs + "restriction")!.Add(
+                    new XElement(xs + "pattern", new XAttribute("value", @"[-+0-9.eE]+")));
+            }
         }
 
         private static XmlReaderSettings CreateValidatingReaderSettings(List<String> errors,
