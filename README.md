@@ -1,4 +1,4 @@
-# Digital Calibration Certificate
+# Digital Calibration Certificates for C# / .NET
 
 [![CI](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/ci.yml)
 [![Nightly](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/DCC.NET/actions/workflows/nightly.yml)
