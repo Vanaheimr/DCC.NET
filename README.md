@@ -937,7 +937,7 @@ dotnet test DCCTests/DCCTests.csproj --configuration Release
 
 ## License & Third-Party Schema Notice
 
-- **Library Source Code:** Licensed under the **[Apache License, Version 2.0](LICENSE)** (`Copyright (c) 2023-2026 GraphDefined GmbH`).
+- **Library Source Code:** Licensed under the **[Apache License, Version 2.0](LICENSE)** (`Copyright (c) 2023-2027 GraphDefined GmbH`).
 - **Bundled PTB XSD Schemas:** The unmodified XML Schema files (`dcc.xsd`, `SI_Format.xsd`, `xmldsig-core-schema.xsd`) in [`DCC/Schemas/v3.4.0/`](DCC/Schemas/v3.4.0/) are copyright Physikalisch-Technische Bundesanstalt (PTB) and distributed under the **[GNU Lesser General Public License v3.0](DCC/Schemas/v3.4.0/COPYING.LESSER)**; see [`NOTICE`](NOTICE) for full details.
 - **References:**
   - Official PTB DCC Portal: https://ptb.de/dcc/

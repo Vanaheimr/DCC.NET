@@ -16,7 +16,7 @@
 
     <Authors>Achim Friedland</Authors>
     <Company>GraphDefined GmbH</Company>
-    <Copyright>Copyright (c) 2023-2026 GraphDefined GmbH</Copyright>
+    <Copyright>Copyright (c) 2023-2027 GraphDefined GmbH</Copyright>
     <RepositoryUrl>https://github.com/Vanaheimr/DCC.NET</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
